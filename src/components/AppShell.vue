@@ -22,7 +22,7 @@ async function signOut() {
 </script>
 
 <template>
-  <div class="min-h-full md:grid md:grid-cols-[248px_1fr]">
+  <div data-shell class="min-h-full md:grid md:grid-cols-[248px_1fr]">
     <!-- Phone top bar -->
     <header class="sticky top-0 z-20 flex h-14 items-center justify-between bg-side px-4 text-side-text md:hidden">
       <span class="flex items-center gap-2 font-semibold text-card"><span><span class="text-page/80">½</span>M</span><span class="font-normal text-side-muted">Operations</span></span>

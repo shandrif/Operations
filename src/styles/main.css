@@ -35,6 +35,8 @@
 }
 
 html, body, #app { height: 100%; }
+/* Always show the scrollbar track, so pages of different heights don't shift sideways */
+html:has([data-shell]) { overflow-y: scroll; }
 body {
   @apply bg-page text-ink font-sans antialiased;
   font-size: 15px;

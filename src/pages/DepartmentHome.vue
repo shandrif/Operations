@@ -78,7 +78,8 @@ async function doExport() {
         class="relative z-10 flex h-8 shrink-0 items-center rounded-full px-4 text-sm transition-colors duration-200 ease-hm"
         :class="section === s.key ? 'font-medium text-card' : 'text-ink-2 hover:text-ink'"
       >
-        {{ s.label }}
+        <!-- The hidden medium-weight copy reserves the active width, so tabs don't move when the weight changes -->
+        <span class="grid"><span class="col-start-1 row-start-1">{{ s.label }}</span><span class="invisible col-start-1 row-start-1 font-medium" aria-hidden="true">{{ s.label }}</span></span>
       </RouterLink>
     </nav>
 
