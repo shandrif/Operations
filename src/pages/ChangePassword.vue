@@ -3,6 +3,7 @@ import { ref } from 'vue';
 import { api } from '@/api';
 import { logout, refresh } from '@/auth';
 import ErrorBox from '@/components/ErrorBox.vue';
+import AuthBackdrop from '@/components/AuthBackdrop.vue';
 import PageHeader from '@/components/PageHeader.vue';
 
 defineProps<{ forced?: boolean }>();
@@ -32,16 +33,12 @@ async function submit() {
 </script>
 
 <template>
-  <div :class="forced ? 'grid min-h-full place-items-center p-6' : ''">
-    <div :class="forced ? 'w-full max-w-[400px]' : ''">
-      <div v-if="forced" class="mb-8 text-center">
-        <p class="inline-grid size-16 place-items-center rounded-[18px] bg-side text-[26px] leading-none font-semibold text-card"><span><span class="text-card/75">½</span>M</span></p>
-        <p class="mt-3 text-sm text-ink-2">Half Million Operations</p>
-      </div>
-      <PageHeader v-else title="Change password" sub="Changing your password signs you out on other devices" />
-      <form class="card max-w-[440px] p-7" @submit.prevent="submit">
+  <component :is="forced ? AuthBackdrop : 'div'">
+    <div>
+      <PageHeader v-if="!forced" title="Change password" sub="Changing your password signs you out on other devices" />
+      <form :class="forced ? '' : 'card max-w-[440px] p-7'" @submit.prevent="submit">
         <template v-if="forced">
-          <h1 class="text-xl font-semibold">Set your password</h1>
+          <h1 class="text-2xl font-semibold">Set your password</h1>
           <p class="mt-1 mb-5 text-sm text-ink-2">Replace the temporary password from the admin before you continue</p>
         </template>
         <ErrorBox :error="error" />
@@ -65,5 +62,5 @@ async function submit() {
         </div>
       </form>
     </div>
-  </div>
+  </component>
 </template>
