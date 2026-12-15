@@ -36,7 +36,7 @@ export async function roasterySheets(month: string): Promise<ExportSheet[]> {
   const used = products.filter((p) => p.active || qty.has(p.id));
   const gridRows: GridRow[] = used.map((p) => {
     const days = qty.get(p.id) ?? {};
-    return { code: p.code, old: p.old_code ?? '', name: p.name, unit: p.unit, total: kg3(Object.values(days).reduce((a, b) => a + b, 0)), days };
+    return { code: p.code, old: p.old_code ?? '', name: p.name, unit: p.unit, total: Object.values(days).reduce((a, b) => a + b, 0), days };
   });
   // Tons to the nearest kg, so sums carry no float noise into Excel.
   const kg3 = (t: number) => Math.round(t * 1000) / 1000;
