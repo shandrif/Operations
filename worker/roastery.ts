@@ -1,0 +1,364 @@
+import { Hono, type Next } from 'hono';
+import { addDays, isoWeekStart, monthDays } from './roastery-calc';
+import { audit, body, fail, requireAuth, str, type AppEnv, type Ctx } from './lib';
+
+
+const r = new Hono<AppEnv>();
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const date = (v: unknown, field = 'Date') => {
+  if (typeof v !== 'string' || !DATE.test(v) || Number.isNaN(Date.parse(v))) fail(400, `${field} must be YYYY-MM-DD.`);
+  return v as string;
+};
+const num = (v: unknown, field: string, { allowNull = true, min = 0 } = {}) => {
+  if (v === null || v === undefined || v === '') {
+    if (allowNull) return null;
+    fail(400, `${field} is required.`);
+  }
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < min) fail(400, `${field} must be a number of at least ${min}.`);
+  return n;
+};
+const text = (v: unknown, max = 500) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+const UNITS = ['kg', 'pcs', 'L'];
+const STATUSES = ['ordered', 'on_the_way', 'arrived', 'cancelled'];
+
+// Admin, or the manager of the Roastery department. Anyone else sees nothing.
+r.use('*', requireAuth, async (c: Ctx, next: Next) => {
+  const dept = await c.env.DB.prepare("SELECT id FROM departments WHERE slug = 'roastery'").first<{ id: number }>();
+  const u = c.get('user');
+  if (!dept || (u.role !== 'admin' && u.department_id !== dept.id)) return fail(404, 'Not found.');
+  c.set('deptId', dept.id);
+  await next();
+});
+
+const log = (c: Ctx, action: string, entity: string, id: number | null, details?: unknown) =>
+  audit(c, action, entity, id, c.get('deptId'), details);
+
+// ---------- products ----------
+
+r.get('/products', async (c) => {
+  const { results } = await c.env.DB.prepare('SELECT * FROM roastery_products ORDER BY sort_order, id').all();
+  return c.json({ products: results });
+});
+
+r.post('/products', async (c) => {
+  const b = await body(c);
+  const name = str(b.name, 'Name', 120);
+  const code = str(b.code, 'Code', 40);
+  const unit = String(b.unit);
+  if (!UNITS.includes(unit)) fail(400, 'Unit must be kg, pcs or L.');
+  const kg = num(b.kg_per_unit, 'Weight per unit');
+  const max = await c.env.DB.prepare('SELECT COALESCE(MAX(sort_order), 0) + 1 AS n FROM roastery_products').first<{ n: number }>();
+  try {
+    const p = await c.env.DB.prepare(
+      'INSERT INTO roastery_products (code, old_code, name, unit, kg_per_unit, sort_order) VALUES (?, ?, ?, ?, ?, ?) RETURNING *',
+    )
+      .bind(code, text(b.old_code, 40) || null, name, unit, unit === 'kg' ? 1 : kg, max!.n)
+      .first<{ id: number }>();
+    await log(c, 'create', 'product', p!.id, { name, code });
+    return c.json({ product: p }, 201);
+  } catch (e) {
+    if (String(e).includes('UNIQUE')) fail(409, 'A product with that code already exists.');
+    throw e;
+  }
+});
+
+r.patch('/products/:id', async (c) => {
+  const id = Number(c.req.param('id'));
+  const cur = await c.env.DB.prepare('SELECT * FROM roastery_products WHERE id = ?').bind(id).first<any>();
+  if (!cur) return fail(404, 'Product not found.');
+  const b = await body(c);
+  const name = b.name !== undefined ? str(b.name, 'Name', 120) : cur.name;
+  const unit = b.unit !== undefined ? String(b.unit) : cur.unit;
+  if (!UNITS.includes(unit)) fail(400, 'Unit must be kg, pcs or L.');
+  const kg = unit === 'kg' ? 1 : b.kg_per_unit !== undefined ? num(b.kg_per_unit, 'Weight per unit') : cur.kg_per_unit;
+  const active = b.active !== undefined ? (b.active ? 1 : 0) : cur.active;
+  const p = await c.env.DB.prepare(
+    'UPDATE roastery_products SET name = ?, unit = ?, kg_per_unit = ?, active = ? WHERE id = ? RETURNING *',
+  )
+    .bind(name, unit, kg, active, id)
+    .first();
+  await log(c, 'update', 'product', id, { name, unit, kg_per_unit: kg, active: !!active });
+  return c.json({ product: p });
+});
+
+// ---------- daily production ----------
+
+r.get('/production', async (c) => {
+  const month = c.req.query('month') ?? '';
+  let days: string[] = [];
+  try {
+    days = monthDays(month);
+  } catch {
+    fail(400, 'Month must be YYYY-MM.');
+  }
+  const from = days[0];
+  const to = days[days.length - 1];
+  const [entries, dayInfo] = await c.env.DB.batch([
+    c.env.DB.prepare('SELECT date, product_id, quantity FROM roastery_production WHERE date BETWEEN ? AND ?').bind(from, to),
+    c.env.DB.prepare('SELECT date, day_off, note FROM roastery_days WHERE date BETWEEN ? AND ?').bind(from, to),
+  ]);
+  return c.json({ month, days, entries: entries.results, day_info: dayInfo.results });
+});
+
+r.put('/production/:date', async (c) => {
+  const d = date(c.req.param('date'));
+  const b = await body<{ entries?: { product_id: unknown; quantity: unknown }[]; day_off?: boolean; note?: string }>(c);
+  if (!Array.isArray(b.entries)) fail(400, 'Entries are required.');
+  const user = c.get('user');
+  const stmts: D1PreparedStatement[] = [c.env.DB.prepare('DELETE FROM roastery_production WHERE date = ?').bind(d)];
+  let count = 0;
+  for (const e of b.entries!) {
+    const q = num(e.quantity, 'Quantity');
+    if (!q) continue;
+    count++;
+    stmts.push(
+      c.env.DB.prepare('INSERT INTO roastery_production (date, product_id, quantity, updated_by) VALUES (?, ?, ?, ?)').bind(
+        d,
+        Number(e.product_id),
+        q,
+        user.id,
+      ),
+    );
+  }
+  stmts.push(
+    c.env.DB.prepare(
+      'INSERT INTO roastery_days (date, day_off, note) VALUES (?, ?, ?) ON CONFLICT(date) DO UPDATE SET day_off = excluded.day_off, note = excluded.note',
+    ).bind(d, b.day_off ? 1 : 0, text(b.note)),
+  );
+  try {
+    await c.env.DB.batch(stmts);
+  } catch (e) {
+    if (String(e).includes('FOREIGN KEY')) fail(400, 'Unknown product.');
+    throw e;
+  }
+  await log(c, 'update', 'production', null, { date: d, products: count, day_off: !!b.day_off });
+  return c.json({ ok: true });
+});
+
+// ---------- stock on hand ----------
+
+r.get('/stock', async (c) => {
+  const [groups, items, levels] = await c.env.DB.batch([
+    c.env.DB.prepare('SELECT * FROM roastery_stock_groups ORDER BY kind, sort_order, id'),
+    c.env.DB.prepare('SELECT * FROM roastery_stock_items ORDER BY group_id, sort_order, id'),
+    // The latest two counts per item: the current level and the one before, to show the change.
+    c.env.DB.prepare(
+      `SELECT item_id, date, quantity FROM (
+         SELECT *, ROW_NUMBER() OVER (PARTITION BY item_id ORDER BY date DESC) AS n FROM roastery_stock_levels
+       ) WHERE n <= 2 ORDER BY item_id, date DESC`,
+    ),
+  ]);
+  return c.json({ groups: groups.results, items: items.results, levels: levels.results });
+});
+
+r.put('/stock', async (c) => {
+  const b = await body<{ date?: string; levels?: { item_id: unknown; quantity: unknown }[] }>(c);
+  const d = date(b.date);
+  if (!Array.isArray(b.levels) || !b.levels.length) fail(400, 'Enter at least one quantity.');
+  const user = c.get('user');
+  const stmts = b.levels!.map((l) => {
+    const q = num(l.quantity, 'Quantity', { allowNull: false });
+    return c.env.DB.prepare(
+      `INSERT INTO roastery_stock_levels (item_id, date, quantity, updated_by) VALUES (?, ?, ?, ?)
+       ON CONFLICT(item_id, date) DO UPDATE SET quantity = excluded.quantity, updated_by = excluded.updated_by, updated_at = datetime('now')`,
+    ).bind(Number(l.item_id), d, q, user.id);
+  });
+  try {
+    await c.env.DB.batch(stmts);
+  } catch (e) {
+    if (String(e).includes('FOREIGN KEY')) fail(400, 'Unknown stock item.');
+    throw e;
+  }
+  await log(c, 'update', 'stock', null, { date: d, items: stmts.length });
+  return c.json({ ok: true });
+});
+
+r.patch('/stock/groups/:id', async (c) => {
+  const id = Number(c.req.param('id'));
+  const cur = await c.env.DB.prepare('SELECT * FROM roastery_stock_groups WHERE id = ?').bind(id).first<any>();
+  if (!cur) return fail(404, 'Group not found.');
+  const b = await body(c);
+  const name = b.name !== undefined ? str(b.name, 'Name', 80) : cur.name;
+  const target = b.monthly_target !== undefined ? num(b.monthly_target, 'Monthly target') : cur.monthly_target;
+  const g = await c.env.DB.prepare('UPDATE roastery_stock_groups SET name = ?, monthly_target = ? WHERE id = ? RETURNING *')
+    .bind(name, target, id)
+    .first();
+  await log(c, 'update', 'stock group', id, { name, monthly_target: target });
+  return c.json({ group: g });
+});
+
+r.post('/stock/items', async (c) => {
+  const b = await body(c);
+  const groupId = Number(b.group_id);
+  const name = str(b.name, 'Name', 120);
+  const g = await c.env.DB.prepare('SELECT id FROM roastery_stock_groups WHERE id = ?').bind(groupId).first();
+  if (!g) fail(400, 'Choose a group.');
+  try {
+    const it = await c.env.DB.prepare(
+      `INSERT INTO roastery_stock_items (group_id, name, note, sort_order)
+       VALUES (?, ?, ?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM roastery_stock_items WHERE group_id = ?)) RETURNING *`,
+    )
+      .bind(groupId, name, text(b.note), groupId)
+      .first<{ id: number }>();
+    await log(c, 'create', 'stock item', it!.id, { name });
+    return c.json({ item: it }, 201);
+  } catch (e) {
+    if (String(e).includes('UNIQUE')) fail(409, 'That group already has an item with this name.');
+    throw e;
+  }
+});
+
+r.patch('/stock/items/:id', async (c) => {
+  const id = Number(c.req.param('id'));
+  const cur = await c.env.DB.prepare('SELECT * FROM roastery_stock_items WHERE id = ?').bind(id).first<any>();
+  if (!cur) return fail(404, 'Item not found.');
+  const b = await body(c);
+  const name = b.name !== undefined ? str(b.name, 'Name', 120) : cur.name;
+  const note = b.note !== undefined ? text(b.note) : cur.note;
+  const active = b.active !== undefined ? (b.active ? 1 : 0) : cur.active;
+  const it = await c.env.DB.prepare('UPDATE roastery_stock_items SET name = ?, note = ?, active = ? WHERE id = ? RETURNING *')
+    .bind(name, note, active, id)
+    .first();
+  await log(c, 'update', 'stock item', id, { name, note, active: !!active });
+  return c.json({ item: it });
+});
+
+// ---------- green bean orders ----------
+
+r.get('/orders', async (c) => {
+  const { results } = await c.env.DB.prepare(
+    `SELECT o.*, g.name AS group_name FROM roastery_orders o LEFT JOIN roastery_stock_groups g ON g.id = o.group_id
+     ORDER BY CASE o.status WHEN 'arrived' THEN 1 WHEN 'cancelled' THEN 2 ELSE 0 END, o.eta IS NULL, o.eta, o.id DESC`,
+  ).all();
+  return c.json({ orders: results });
+});
+
+function orderFields(b: Record<string, unknown>, cur?: any) {
+  const pick = <T>(k: string, f: (v: unknown) => T, d: T) => (b[k] !== undefined ? f(b[k]) : cur ? cur[k] : d);
+  const status = pick('status', (v) => String(v), 'ordered');
+  if (!STATUSES.includes(status)) fail(400, 'Unknown status.');
+  return {
+    description: pick('description', (v) => str(v, 'Description', 200), ''),
+    supplier: pick('supplier', (v) => text(v, 120), ''),
+    containers: pick('containers', (v) => num(v, 'Containers'), null),
+    eta: pick('eta', (v) => (v ? date(v, 'ETA') : null), null),
+    group_id: pick('group_id', (v) => (v ? Number(v) : null), null),
+    note: pick('note', (v) => text(v), ''),
+    status,
+  };
+}
+
+r.post('/orders', async (c) => {
+  const f = orderFields(await body(c));
+  const o = await c.env.DB.prepare(
+    `INSERT INTO roastery_orders (group_id, description, supplier, containers, eta, status, note)
+     VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+  )
+    .bind(f.group_id, f.description, f.supplier, f.containers, f.eta, f.status, f.note)
+    .first<{ id: number }>();
+  await log(c, 'create', 'order', o!.id, { name: f.description });
+  return c.json({ order: o }, 201);
+});
+
+r.patch('/orders/:id', async (c) => {
+  const id = Number(c.req.param('id'));
+  const cur = await c.env.DB.prepare('SELECT * FROM roastery_orders WHERE id = ?').bind(id).first();
+  if (!cur) return fail(404, 'Order not found.');
+  const f = orderFields(await body(c), cur);
+  const o = await c.env.DB.prepare(
+    `UPDATE roastery_orders SET group_id = ?, description = ?, supplier = ?, containers = ?, eta = ?, status = ?, note = ?,
+     updated_at = datetime('now') WHERE id = ? RETURNING *`,
+  )
+    .bind(f.group_id, f.description, f.supplier, f.containers, f.eta, f.status, f.note, id)
+    .first();
+  await log(c, 'update', 'order', id, { name: f.description, status: f.status });
+  return c.json({ order: o });
+});
+
+// ---------- weekly report ----------
+
+// Monday of the ISO week, in SQL, so output can be grouped by week.
+const WEEK_OF = (col: string) => `date(${col}, '-' || ((CAST(strftime('%w', ${col}) AS INTEGER) + 6) % 7) || ' days')`;
+
+async function weeks(c: Ctx, from: string, to: string) {
+  const [typed, output] = await c.env.DB.batch([
+    c.env.DB.prepare('SELECT * FROM roastery_weeks WHERE week_start BETWEEN ? AND ?').bind(from, to),
+    c.env.DB.prepare(
+      `SELECT ${WEEK_OF('p.date')} AS week_start, SUM(p.quantity * COALESCE(pr.kg_per_unit, 0)) / 1000.0 AS output_tons
+       FROM roastery_production p JOIN roastery_products pr ON pr.id = p.product_id
+       WHERE p.date BETWEEN ? AND ? GROUP BY 1`,
+    ).bind(from, addDays(to, 6)),
+  ]);
+  const byWeek = new Map<string, any>();
+  for (let w = from; w <= to; w = addDays(w, 7)) byWeek.set(w, { week_start: w, output_tons: 0 });
+  for (const o of output.results as any[]) if (byWeek.has(o.week_start)) byWeek.get(o.week_start).output_tons = o.output_tons;
+  for (const t of typed.results as any[]) Object.assign(byWeek.get(t.week_start) ?? {}, t);
+  return [...byWeek.values()];
+}
+
+r.get('/weeks', async (c) => {
+  const today = date(c.req.query('today') ?? new Date().toISOString().slice(0, 10), 'Today');
+  const to = isoWeekStart(today);
+  const from = c.req.query('from') ? isoWeekStart(date(c.req.query('from'), 'From')) : addDays(to, -7 * 52);
+  return c.json({ weeks: (await weeks(c, from, to)).reverse() });
+});
+
+r.put('/weeks/:week', async (c) => {
+  const w = date(c.req.param('week'), 'Week');
+  if (isoWeekStart(w) !== w) fail(400, 'Week must start on a Monday.');
+  const b = await body(c);
+  const f = {
+    weekly_tons: num(b.weekly_tons, 'Weekly tons'),
+    planned_tons: num(b.planned_tons, 'Planned tons'),
+    rejected_batches: num(b.rejected_batches, 'Rejected batches'),
+    note: text(b.note),
+  };
+  await c.env.DB.prepare(
+    `INSERT INTO roastery_weeks (week_start, weekly_tons, planned_tons, rejected_batches, note) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(week_start) DO UPDATE SET weekly_tons = excluded.weekly_tons, planned_tons = excluded.planned_tons,
+     rejected_batches = excluded.rejected_batches, note = excluded.note`,
+  )
+    .bind(w, f.weekly_tons, f.planned_tons, f.rejected_batches, f.note)
+    .run();
+  await log(c, 'update', 'week', null, { week_start: w, ...f });
+  return c.json({ ok: true });
+});
+
+// ---------- dashboard ----------
+
+r.get('/summary', async (c) => {
+  const today = date(c.req.query('today') ?? new Date().toISOString().slice(0, 10), 'Today');
+  const monthStart = today.slice(0, 8) + '01';
+  const day = Number(today.slice(8));
+  const lastMonthStart = addDays(monthStart, -1).slice(0, 8) + '01';
+  const lastMonthSameDay = addDays(lastMonthStart, Math.min(day, Number(addDays(monthStart, -1).slice(8))) - 1);
+  const tonsBetween = (a: string, b: string) =>
+    c.env.DB.prepare(
+      `SELECT COALESCE(SUM(p.quantity * COALESCE(pr.kg_per_unit, 0)) / 1000.0, 0) AS tons
+       FROM roastery_production p JOIN roastery_products pr ON pr.id = p.product_id WHERE p.date BETWEEN ? AND ?`,
+    ).bind(a, b);
+  const [month, lastMonth, products, lastEntry] = await c.env.DB.batch([
+    tonsBetween(monthStart, today),
+    tonsBetween(lastMonthStart, lastMonthSameDay),
+    c.env.DB.prepare(
+      `SELECT pr.id, pr.name, pr.code, pr.unit, pr.kg_per_unit, SUM(p.quantity) AS quantity
+       FROM roastery_production p JOIN roastery_products pr ON pr.id = p.product_id
+       WHERE p.date BETWEEN ? AND ? GROUP BY pr.id ORDER BY SUM(p.quantity * COALESCE(pr.kg_per_unit, 0)) DESC, SUM(p.quantity) DESC`,
+    ).bind(monthStart, today),
+    c.env.DB.prepare('SELECT MAX(date) AS date FROM roastery_production'),
+  ]);
+  const thisWeek = isoWeekStart(today);
+  return c.json({
+    today,
+    month_tons: (month.results[0] as any).tons,
+    last_month_tons: (lastMonth.results[0] as any).tons,
+    last_month_to: lastMonthSameDay,
+    products: products.results,
+    last_entry: (lastEntry.results[0] as any).date,
+    weeks: await weeks(c, addDays(thisWeek, -7 * 25), thisWeek),
+  });
+});
+
+export default r;

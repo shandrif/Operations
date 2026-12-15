@@ -1,0 +1,84 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "@fontsource-variable/figtree";
+
+/* HM brand on a 4px grid. Beige page, ink chrome, tan used sparingly as the accent.
+   Frutiger LT Arabic (HM's typeface) is used where installed; Figtree is the web fallback. */
+@theme {
+  --font-sans: "Frutiger LT Arabic", "Figtree Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  --color-page: #f5ede3;
+  --color-card: #fffcf8;
+  --color-raised: #f0e7db;
+  --color-ink: #1d1b17;
+  --color-ink-2: #5e554a;
+  --color-ink-3: #6f665a;
+  --color-line: rgb(29 27 23 / 0.09);
+  --color-line-strong: rgb(29 27 23 / 0.16);
+  --color-tan: #d4b38b;
+  --color-tan-ink: #84633c;
+  --color-teal: #84c6b2;
+  --color-good: #2b8a74;
+  --color-bad: #b0473c;
+  --color-bad-soft: #f6e3e0;
+  --color-good-soft: #e1f0ea;
+  --color-side: #1d1b17;
+  --color-side-2: #2a2722;
+  --color-side-text: #d9cfc1;
+  --color-side-muted: #9a9083;
+
+  --radius-control: 8px;
+  --radius-card: 14px;
+  --ease-hm: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html, body, #app { height: 100%; }
+body {
+  @apply bg-page text-ink font-sans antialiased;
+  font-size: 15px;
+  line-height: 22px;
+}
+
+/* ---------- building blocks ---------- */
+@layer components {
+  .card { @apply bg-card border border-line rounded-[14px]; }
+  .card-pad { @apply p-5; }
+
+  .btn {
+    @apply inline-flex h-9 items-center justify-center gap-2 rounded-lg px-4 text-sm font-medium whitespace-nowrap
+      bg-ink text-card transition-[background-color,color,transform] duration-150 ease-hm
+      hover:bg-[#35312b] active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none
+      focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tan-ink;
+  }
+  .btn-accent { @apply bg-tan text-ink hover:bg-[#c9a77d]; }
+  .btn-quiet { @apply bg-card text-ink border border-line-strong hover:bg-raised; }
+  .btn-danger { @apply bg-card text-bad border border-bad/30 hover:bg-bad-soft; }
+  .btn-sm { @apply h-8 px-3 text-[13px]; }
+  .btn-icon { @apply h-8 w-8 px-0; }
+
+  .field { @apply flex flex-col gap-1.5 mb-4; }
+  .label { @apply text-[13px] font-medium text-ink-2; }
+  .hint { @apply text-xs text-ink-3; }
+  .input {
+    @apply h-10 w-full rounded-lg border border-line-strong bg-white px-3 text-[15px] text-ink
+      transition-colors duration-150 ease-hm placeholder:text-ink-3
+      focus:outline-2 focus:outline-offset-0 focus:outline-teal focus:border-teal;
+  }
+  textarea.input { @apply h-auto py-2; }
+
+  .table { @apply w-full border-collapse text-sm; }
+  .table th { @apply h-9 px-3 text-left text-[13px] font-medium text-ink-2 border-b border-line-strong whitespace-nowrap; }
+  .table td { @apply h-11 px-3 border-b border-line align-middle; }
+  .table tbody tr:last-child td { @apply border-b-0; }
+  .table .num { @apply text-right tabular-nums; }
+
+  .badge { @apply inline-flex h-6 items-center rounded-md px-2 whitespace-nowrap text-xs font-medium bg-raised text-ink-2; }
+  .badge-good { @apply bg-good-soft text-good; }
+  .badge-bad { @apply bg-bad-soft text-bad; }
+  .badge-tan { @apply bg-[#f2e5d2] text-tan-ink; }
+
+  .code { @apply font-mono text-xs text-ink-3 tracking-normal; }
+  .notice { @apply rounded-lg bg-good-soft text-[#1f6655] px-4 py-3 text-sm mb-4; }
+  .error { @apply rounded-lg bg-bad-soft text-bad px-4 py-3 text-sm mb-4; }
+}

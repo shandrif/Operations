@@ -1,0 +1,77 @@
+export interface Product {
+  id: number;
+  code: string;
+  old_code: string | null;
+  name: string;
+  unit: 'kg' | 'pcs' | 'L';
+  kg_per_unit: number | null;
+  active: number;
+  sort_order: number;
+}
+export interface Entry { date: string; product_id: number; quantity: number }
+export interface DayInfo { date: string; day_off: number; note: string }
+export interface Production { month: string; days: string[]; entries: Entry[]; day_info: DayInfo[] }
+
+export interface StockGroup { id: number; kind: 'green' | 'roasted'; name: string; unit: 'kg' | 'pcs'; monthly_target: number | null; sort_order: number }
+export interface StockItem { id: number; group_id: number; name: string; note: string; active: number; sort_order: number }
+export interface StockLevel { item_id: number; date: string; quantity: number }
+export interface Stock { groups: StockGroup[]; items: StockItem[]; levels: StockLevel[] }
+
+export interface Order {
+  id: number;
+  group_id: number | null;
+  group_name: string | null;
+  description: string;
+  supplier: string;
+  containers: number | null;
+  eta: string | null;
+  status: 'ordered' | 'on_the_way' | 'arrived' | 'cancelled';
+  note: string;
+}
+export const STATUS_LABEL: Record<Order['status'], string> = {
+  ordered: 'Ordered',
+  on_the_way: 'On the way',
+  arrived: 'Arrived',
+  cancelled: 'Cancelled',
+};
+
+export interface Week {
+  week_start: string;
+  output_tons: number;
+  weekly_tons?: number | null;
+  planned_tons?: number | null;
+  rejected_batches?: number | null;
+  note?: string;
+}
+
+export interface Summary {
+  today: string;
+  month_tons: number;
+  last_month_tons: number;
+  last_month_to: string;
+  products: { id: number; name: string; code: string; unit: string; kg_per_unit: number | null; quantity: number }[];
+  last_entry: string | null;
+  weeks: Week[];
+}
+
+/** Low stock: under this many days on hand. */
+export const LOW_DAYS = 7;
+
+export const daysOnHand = (qty: number, target: number | null) => (target ? (qty / target) * 30 : null);
+export const tons = (qty: number, kgPerUnit: number | null) => (kgPerUnit ? (qty * kgPerUnit) / 1000 : 0);
+export const utilisation = (w: number | null | undefined, p: number | null | undefined) => (w == null || !p ? null : (w / p) * 100);
+
+/** Latest and previous count per item. */
+export function latestLevels(levels: StockLevel[]) {
+  const m = new Map<number, { now: StockLevel; before?: StockLevel }>();
+  for (const l of levels) {
+    const cur = m.get(l.item_id);
+    if (!cur) m.set(l.item_id, { now: l });
+    else if (!cur.before) cur.before = l;
+  }
+  return m;
+}
+
+/** Product names are long ERP names; this shortens the common prefix for tables. */
+export const shortName = (n: string) =>
+  n.replace(/^Roasted Coffee Beans\s*/i, '').replace(/^Roasted coffee\s*/i, '').replace(/^Roasted\s+/i, '').replace(/^\(|\)$/g, '').trim() || n;
