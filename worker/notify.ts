@@ -40,7 +40,7 @@ export async function sendMail(env: Env, to: To, mail: Mail): Promise<boolean> {
         ...(env.BREVO_SANDBOX ? { 'X-Sib-Sandbox': 'drop' } : {}),
       },
       body: JSON.stringify({
-        sender: { id: Number(env.BREVO_SENDER_ID) },
+        sender: { name: 'HM Operations', email: env.BREVO_SENDER_EMAIL },
         to: [to],
         subject: mail.subject,
         htmlContent: mail.html,

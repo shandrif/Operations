@@ -10,7 +10,7 @@ export interface Env {
   /** Brevo API key, a Worker secret. Without it emails are skipped. */
   BREVO_API_KEY?: string;
   /** Brevo sender id (the active "Half million" sender). */
-  BREVO_SENDER_ID: string;
+  BREVO_SENDER_EMAIL: string;
   /** Set to "1" to have Brevo accept but not deliver emails (testing). */
   BREVO_SANDBOX?: string;
   /** Public address of the app, used in email links. */

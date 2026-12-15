@@ -24,7 +24,7 @@
   // BREVO_API_KEY is set in the Cloudflare dashboard (Variables and Secrets), not here.
   // keep_vars stops deploys from removing variables added in the dashboard.
   "keep_vars": true,
-  "vars": { "APP_URL": "https://ops.hmreport.com", "BREVO_SENDER_ID": "1" },
+  "vars": { "APP_URL": "https://ops.hmreport.com", "BREVO_SENDER_EMAIL": "noreply-ops@hmreport.com" },
   // Every day at 04:00 UTC = 07:00 Riyadh: order reminders, and on Sundays the weekly report.
   "triggers": { "crons": ["0 4 * * *"] }
 }
