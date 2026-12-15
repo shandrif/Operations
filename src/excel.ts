@@ -4,7 +4,7 @@ export interface ExportColumn<T> {
   header: string;
   value: (row: T) => string | number | Date | boolean | null | undefined;
   width?: number;
-  format?: string; // Excel number format, e.g. '#,##0.00' or 'dd-mmm-yyyy'
+  format?: string | ((row: T) => string | undefined); // Excel number format, e.g. '#,##0.00' or 'dd-mmm-yyyy'
 }
 
 export interface ExportSheet<T = any> {
@@ -71,7 +71,8 @@ export async function exportWorkbook(fileTitle: string, subtitle: string, sheets
         // Excel has no time zones: store the time as the user sees it locally.
         cell.value = v instanceof Date ? new Date(v.getTime() - v.getTimezoneOffset() * 60000) : v === undefined ? null : (v as any);
         cell.font = { name: FONT, size: 10, color: { argb: INK } };
-        if (col.format) cell.numFmt = col.format;
+        const fmt = typeof col.format === 'function' ? col.format(r) : col.format;
+        if (fmt) cell.numFmt = fmt;
         if (idx % 2 === 1) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: LIGHT } };
         cell.border = { bottom: { style: 'hair', color: { argb: 'FFE2D5C3' } } };
       });

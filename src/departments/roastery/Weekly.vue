@@ -2,15 +2,34 @@
 import { computed, ref } from 'vue';
 import { api } from '@/api';
 import { useLoad } from '@/load';
-import { addDays, fmt, fmtDay, isoWeek, todayLocal } from '@/format';
+import { Download } from 'lucide-vue-next';
+import { auth } from '@/auth';
+import { exportWorkbook } from '@/excel';
+import { addDays, fmt, fmtDay, todayLocal, weekLabel, weekNumber } from '@/format';
 import ErrorBox from '@/components/ErrorBox.vue';
 import Modal from '@/components/Modal.vue';
+import { roasteryWeekSheets, weekExportTitle } from './export';
 import { utilisation, type Week } from './types';
 
-const { data, error, reload } = useLoad(() => api<{ weeks: Week[] }>(`/roastery/weeks?today=${todayLocal()}&from=2024-04-22`));
+const { data, error, reload } = useLoad(() => api<{ weeks: Week[] }>(`/roastery/weeks?today=${todayLocal()}&from=2024-04-21`));
 const weeks = computed(() => data.value?.weeks ?? []);
 const diff = (w: Week) => (w.weekly_tons && w.output_tons ? ((w.output_tons - w.weekly_tons) / w.weekly_tons) * 100 : null);
-const year = (w: Week) => addDays(w.week_start, 3).slice(0, 4);
+
+// Export one week: summary, production by day, stock, counts, orders due and the activity log.
+const exporting = ref<string | null>(null);
+const exportError = ref<string | null>(null);
+async function exportWeek(w: Week) {
+  exporting.value = w.week_start;
+  exportError.value = null;
+  try {
+    const by = auth.user!.role === 'admin' ? 'Admin export' : `Exported by ${auth.user!.name}`;
+    await exportWorkbook(weekExportTitle(w.week_start), by, await roasteryWeekSheets(w.week_start));
+  } catch (e) {
+    exportError.value = (e as Error).message;
+  } finally {
+    exporting.value = null;
+  }
+}
 
 const form = ref<{ week_start: string; weekly_tons: string; planned_tons: string; rejected_batches: string; note: string } | null>(null);
 const formError = ref<string | null>(null);
@@ -41,10 +60,10 @@ async function save() {
 </script>
 
 <template>
-  <ErrorBox :error="error" />
+  <ErrorBox :error="error ?? exportError" />
   <p class="mb-4 max-w-3xl text-ink-2">
-    Output is worked out from daily production. Weekly tons, planned tons and rejected batches are typed in, as in the old weekly report.
-    Utilisation = weekly tons ÷ planned tons.
+    Weeks run Sunday to Saturday. Output is worked out from daily production. Weekly tons, planned tons and rejected batches are typed in,
+    as in the old weekly report. Utilisation = weekly tons ÷ planned tons. Export gives everything that happened in that week.
   </p>
   <div class="card overflow-x-auto">
     <table class="table">
@@ -63,7 +82,7 @@ async function save() {
       <tbody>
         <tr v-for="w in weeks" :key="w.week_start">
           <td class="whitespace-nowrap">
-            Week {{ isoWeek(w.week_start) }} <span class="text-ink-3">{{ year(w) }}</span>
+            {{ weekLabel(w.week_start) }} <span class="text-ink-3">{{ weekNumber(w.week_start).year }}</span>
             <p class="text-[13px] text-ink-3">{{ fmtDay(w.week_start) }} – {{ fmtDay(addDays(w.week_start, 6)) }}</p>
           </td>
           <td class="num">{{ w.output_tons ? `${fmt(w.output_tons, 1)} t` : '—' }}</td>
@@ -72,13 +91,18 @@ async function save() {
           <td class="num">{{ w.planned_tons != null ? `${fmt(w.planned_tons, 1)} t` : '—' }}</td>
           <td class="num">{{ utilisation(w.weekly_tons, w.planned_tons) == null ? '—' : `${fmt(utilisation(w.weekly_tons, w.planned_tons), 0)}%` }}</td>
           <td class="num" :class="w.rejected_batches ? 'text-bad' : ''">{{ w.rejected_batches ?? '—' }}</td>
-          <td class="text-right"><button class="btn btn-quiet btn-sm" @click="open(w)">Edit</button></td>
+          <td class="text-right whitespace-nowrap">
+            <button class="btn btn-quiet btn-sm" :disabled="exporting !== null" :aria-label="`Export ${weekLabel(w.week_start, true)}`" @click="exportWeek(w)">
+              <Download :size="14" :stroke-width="1.5" />{{ exporting === w.week_start ? 'Exporting…' : 'Export' }}
+            </button>
+            <button class="btn btn-quiet btn-sm ml-1" @click="open(w)">Edit</button>
+          </td>
         </tr>
       </tbody>
     </table>
   </div>
 
-  <Modal v-if="form" :title="`Week ${isoWeek(form.week_start)}, ${fmtDay(form.week_start)} – ${fmtDay(addDays(form.week_start, 6))}`" @close="form = null">
+  <Modal v-if="form" :title="`${weekLabel(form.week_start)}, ${fmtDay(form.week_start)} – ${fmtDay(addDays(form.week_start, 6))}`" @close="form = null">
     <form @submit.prevent="save">
       <ErrorBox :error="formError" />
       <div class="grid grid-cols-2 gap-3">

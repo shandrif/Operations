@@ -2,33 +2,37 @@
 // stock on hand with days on hand, green bean orders, weekly report).
 import { api } from '@/api';
 import type { ExportColumn, ExportSheet } from '@/excel';
-import { addDays, fmtMonth, isoWeek, todayLocal } from '@/format';
-import { STATUS_LABEL, daysOnHand, latestLevels, tons, utilisation, type Order, type Product, type Production, type Stock, type Week } from './types';
+import { addDays, fmtDay, fmtMonth, todayLocal, weekLabel, weekday } from '@/format';
+import { activitySheet } from '@/activity';
+import { STATUS_LABEL, daysOnHand, latestLevels, tons, utilisation, type DayInfo, type Entry, type Order, type Product, type Production, type Stock, type Week, type WeekReport } from './types';
 
 interface GridRow { code: string; old: string; name: string; unit: string; total: number; days: Record<string, number> }
 
-const dayColumns = (days: string[], decimals: number): ExportColumn<GridRow>[] =>
+const dayColumns = (days: string[], decimals: number, header: (d: string) => string): ExportColumn<GridRow>[] =>
   days.map((d) => ({
-    header: String(Number(d.slice(8))),
+    header: header(d),
     value: (r) => r.days[d] || null,
     format: decimals ? '#,##0.0' : '#,##0',
     width: 8,
   }));
 
-export async function roasterySheets(month: string): Promise<ExportSheet[]> {
-  const [{ products }, prod, stock, { orders }, { weeks }] = await Promise.all([
-    api<{ products: Product[] }>('/roastery/products'),
-    api<Production>(`/roastery/production?month=${month}`),
-    api<Stock>('/roastery/stock'),
-    api<{ orders: Order[] }>('/roastery/orders'),
-    api<{ weeks: Week[] }>(`/roastery/weeks?today=${todayLocal()}&from=2024-04-22`),
-  ]);
-  const label = fmtMonth(month);
-  const byId = new Map(products.map((p) => [p.id, p]));
 
+const asDate = (d: string) => new Date(`${d}T00:00:00`);
+const ORDER_COLUMNS: ExportColumn<Order>[] = [
+  { header: 'Order', value: (o) => o.description, width: 36 },
+  { header: 'For', value: (o) => o.group_name ?? '', width: 18 },
+  { header: 'Supplier', value: (o) => o.supplier, width: 18 },
+  { header: 'Containers', value: (o) => o.containers, format: '#,##0.##', width: 12 },
+  { header: 'ETA', value: (o) => (o.eta ? asDate(o.eta) : null), format: 'dd-mmm-yyyy', width: 14 },
+  { header: 'Status', value: (o) => STATUS_LABEL[o.status], width: 12 },
+  { header: 'Note', value: (o) => o.note, width: 30 },
+];
+
+/** Production grid (quantities) and roasted tons per day, laid out like the old monthly template. */
+function productionSheets(products: Product[], entries: Entry[], dayInfo: DayInfo[], days: string[], dayHeader: (d: string) => string, label: string): ExportSheet[] {
   // ---- production grid (quantities) and roasted tons per day
   const qty = new Map<number, Record<string, number>>();
-  for (const e of prod.entries) {
+  for (const e of entries) {
     const r = qty.get(e.product_id) ?? {};
     r[e.date] = e.quantity;
     qty.set(e.product_id, r);
@@ -50,11 +54,11 @@ export async function roasterySheets(month: string): Promise<ExportSheet[]> {
   const dayTotals: Record<string, number> = {};
   for (const r of tonRows) for (const [d, t] of Object.entries(r.days)) dayTotals[d] = (dayTotals[d] ?? 0) + t;
   for (const d in dayTotals) dayTotals[d] = kg3(dayTotals[d]);
-  const offDays = new Set(prod.day_info.filter((d) => d.day_off).map((d) => d.date));
+  const offDays = new Set(dayInfo.filter((d) => d.day_off).map((d) => d.date));
   const totalRow: GridRow = {
     code: '',
     old: '',
-    name: `Roasted, tons${offDays.size ? ` (days off: ${[...offDays].map((d) => Number(d.slice(8))).join(', ')})` : ''}`,
+    name: `Roasted, tons${offDays.size ? ` (days off: ${[...offDays].map(dayHeader).join(', ')})` : ''}`,
     unit: 't',
     total: kg3(Object.values(dayTotals).reduce((a, b) => a + b, 0)),
     days: dayTotals,
@@ -66,8 +70,26 @@ export async function roasterySheets(month: string): Promise<ExportSheet[]> {
     { header: 'Item', value: (r) => r.name, width: 46 },
     { header: 'Unit', value: (r) => r.unit, width: 7 },
     { header: 'Total', value: (r) => r.total || null, format: decimals ? '#,##0.0' : '#,##0', width: 12 },
-    ...dayColumns(prod.days, decimals),
+    ...dayColumns(days, decimals, dayHeader),
   ];
+
+  return [
+    { name: `Production ${label}`, rows: [...gridRows, totalRow], columns: gridColumns(0) },
+    { name: `Roasted tons ${label}`, rows: [...tonRows, totalRow], columns: gridColumns(1) },
+  ];
+}
+
+export async function roasterySheets(month: string): Promise<ExportSheet[]> {
+  const [{ products }, prod, stock, { orders }, { weeks }] = await Promise.all([
+    api<{ products: Product[] }>('/roastery/products'),
+    api<Production>(`/roastery/production?month=${month}`),
+    api<Stock>('/roastery/stock'),
+    api<{ orders: Order[] }>('/roastery/orders'),
+    api<{ weeks: Week[] }>(`/roastery/weeks?today=${todayLocal()}&from=2024-04-21`),
+  ]);
+  const label = fmtMonth(month);
+
+  const [prodSheet, tonSheet] = productionSheets(products, prod.entries, prod.day_info, prod.days, (d) => String(Number(d.slice(8))), label);
 
   // ---- stock on hand
   const latest = latestLevels(stock.levels);
@@ -91,8 +113,8 @@ export async function roasterySheets(month: string): Promise<ExportSheet[]> {
   }
 
   return [
-    { name: `Production ${label}`, rows: [...gridRows, totalRow], columns: gridColumns(0) },
-    { name: `Roasted tons ${label}`, rows: [...tonRows, totalRow], columns: gridColumns(1) },
+    prodSheet,
+    tonSheet,
     {
       name: 'Stock on hand',
       rows: stockRows,
@@ -108,24 +130,12 @@ export async function roasterySheets(month: string): Promise<ExportSheet[]> {
         { header: 'Note', value: (r) => r.note, width: 34 },
       ],
     },
-    {
-      name: 'Green bean orders',
-      rows: orders,
-      columns: [
-        { header: 'Order', value: (o: Order) => o.description, width: 36 },
-        { header: 'For', value: (o: Order) => o.group_name ?? '', width: 18 },
-        { header: 'Supplier', value: (o: Order) => o.supplier, width: 18 },
-        { header: 'Containers', value: (o: Order) => o.containers, format: '#,##0.##', width: 12 },
-        { header: 'ETA', value: (o: Order) => (o.eta ? new Date(`${o.eta}T00:00:00`) : null), format: 'dd-mmm-yyyy', width: 14 },
-        { header: 'Status', value: (o: Order) => STATUS_LABEL[o.status], width: 12 },
-        { header: 'Note', value: (o: Order) => o.note, width: 30 },
-      ],
-    },
+    { name: 'Green bean orders', rows: orders, columns: ORDER_COLUMNS },
     {
       name: 'Weekly report',
       rows: weeks,
       columns: [
-        { header: 'Week', value: (w: Week) => `Week ${String(isoWeek(w.week_start)).padStart(2, '0')} ${addDays(w.week_start, 3).slice(0, 4)}`, width: 14 },
+        { header: 'Week', value: (w: Week) => weekLabel(w.week_start, true), width: 14 },
         { header: 'From', value: (w: Week) => new Date(`${w.week_start}T00:00:00`), format: 'dd-mmm-yyyy', width: 13 },
         { header: 'Output (t)', value: (w: Week) => Math.round(w.output_tons * 100) / 100 || null, format: '#,##0.00', width: 12 },
         { header: 'Weekly tons', value: (w: Week) => w.weekly_tons ?? null, format: '#,##0.00', width: 12 },
@@ -137,3 +147,118 @@ export async function roasterySheets(month: string): Promise<ExportSheet[]> {
     },
   ];
 }
+
+/** Everything that happened in one week (Sunday to Saturday), as one workbook. */
+export async function roasteryWeekSheets(sunday: string): Promise<ExportSheet[]> {
+  const [{ products }, r] = await Promise.all([
+    api<{ products: Product[] }>('/roastery/products'),
+    api<WeekReport>(`/roastery/weeks/${sunday}/report?tz=${-new Date().getTimezoneOffset()}`),
+  ]);
+  const w = r.week;
+  const saturday = addDays(sunday, 6);
+  const dayHeader = (d: string) => `${weekday(d).slice(0, 3)} ${Number(d.slice(8))}`;
+  const [prodSheet, tonSheet] = productionSheets(products, r.entries, r.day_info, r.days, dayHeader, '');
+  prodSheet.name = 'Production';
+  tonSheet.name = 'Roasted tons';
+
+  // ---- stock: start of week, end of week, and every count taken in the week
+  const groups = new Map(r.stock.groups.map((g) => [g.id, g]));
+  const items = new Map(r.stock.items.map((i) => [i.id, i]));
+  const before = new Map(r.stock.before.map((l) => [l.item_id, l]));
+  const atEnd = new Map(r.stock.at_end.map((l) => [l.item_id, l]));
+  const countedThisWeek = new Set(r.stock.counts.map((l) => l.item_id));
+  interface StockRow { kind: string; group: string; item: string; unit: string; start: number | null; end: number | null; counted: string; doh: number | null }
+  const kind = (g: { kind: string }) => (g.kind === 'green' ? 'Green' : 'Roasted');
+  const stockRows: StockRow[] = [];
+  for (const g of r.stock.groups) {
+    const rows = r.stock.items.filter((i) => i.group_id === g.id && (i.active || countedThisWeek.has(i.id)));
+    // A total stays blank, not 0, when nothing in the group was counted by then.
+    let start: number | null = null;
+    let end: number | null = null;
+    for (const i of rows) {
+      const a = before.get(i.id)?.quantity ?? null;
+      const b = atEnd.get(i.id);
+      if (a != null) start = (start ?? 0) + a;
+      if (b) end = (end ?? 0) + b.quantity;
+      stockRows.push({ kind: kind(g), group: g.name, item: i.name, unit: g.unit, start: a, end: b?.quantity ?? null, counted: b?.date ?? '', doh: b ? daysOnHand(b.quantity, g.monthly_target) : null });
+    }
+    stockRows.push({ kind: kind(g), group: g.name, item: `Total ${g.name}`, unit: g.unit, start, end, counted: '', doh: end == null ? null : daysOnHand(end, g.monthly_target) });
+  }
+  const countRows = r.stock.counts.map((l) => {
+    const i = items.get(l.item_id);
+    const g = i ? groups.get(i.group_id) : undefined;
+    return { date: l.date, kind: g ? kind(g) : '', group: g?.name ?? '', item: i?.name ?? '', qty: l.quantity, unit: g?.unit ?? '' };
+  });
+
+  // ---- summary, one figure per row
+  const offDays = r.day_info.filter((d) => d.day_off).map((d) => d.date);
+  const prodDays = new Set(r.entries.filter((e) => e.quantity > 0).map((e) => e.date));
+  const u = utilisation(w.weekly_tons, w.planned_tons);
+  const diff = w.weekly_tons && w.output_tons ? ((w.output_tons - w.weekly_tons) / w.weekly_tons) * 100 : null;
+  const round = (n: number | null | undefined, d: number) => (n == null ? null : Math.round(n * 10 ** d) / 10 ** d);
+  const countDates = [...new Set(r.stock.counts.map((l) => l.date))];
+  const dayNotes = r.day_info.filter((d) => d.note).map((d) => `${dayHeader(d.date)}: ${d.note}`);
+  const summary: { item: string; value: string | number | Date | null; format?: string }[] = [
+    { item: 'Week', value: weekLabel(sunday, true) },
+    { item: 'From (Sunday)', value: asDate(sunday), format: 'dd-mmm-yyyy' },
+    { item: 'To (Saturday)', value: asDate(saturday), format: 'dd-mmm-yyyy' },
+    { item: 'Output from daily production (t)', value: round(w.output_tons, 3), format: '#,##0.000' },
+    { item: 'Weekly tons, as reported', value: w.weekly_tons ?? null, format: '#,##0.00' },
+    { item: 'Difference, output vs weekly tons (%)', value: round(diff, 1), format: '0.0' },
+    { item: 'Planned tons', value: w.planned_tons ?? null, format: '#,##0.00' },
+    { item: 'Utilisation (%)', value: round(u, 1), format: '0.0' },
+    { item: 'Rejected batches', value: w.rejected_batches ?? null },
+    { item: 'Production days', value: prodDays.size },
+    { item: 'Days off', value: offDays.length ? offDays.map(dayHeader).join(', ') : 'None' },
+    { item: 'Day notes', value: dayNotes.join('; ') || 'None' },
+    { item: 'Stock counts taken', value: countDates.length ? countDates.map(dayHeader).join(', ') : 'None' },
+    { item: 'Green bean orders due', value: r.orders.length },
+    { item: 'Changes in the activity log', value: r.activity.length },
+    { item: 'Weekly note', value: w.note || '' },
+  ];
+
+  return [
+    {
+      name: 'Summary',
+      rows: summary,
+      columns: [
+        { header: 'Item', value: (x) => x.item, width: 38 },
+        { header: 'Value', value: (x) => x.value, format: (x) => x.format, width: 40 },
+      ],
+    },
+    prodSheet,
+    tonSheet,
+    {
+      name: 'Stock',
+      rows: stockRows,
+      columns: [
+        { header: 'Type', value: (x) => x.kind, width: 10 },
+        { header: 'Group', value: (x) => x.group, width: 18 },
+        { header: 'Item', value: (x) => x.item, width: 36 },
+        { header: 'Start of week', value: (x) => x.start, format: '#,##0', width: 14 },
+        { header: 'End of week', value: (x) => x.end, format: '#,##0', width: 14 },
+        { header: 'Change', value: (x) => (x.start == null && x.end == null ? null : (x.end ?? 0) - (x.start ?? 0)), format: '+#,##0;-#,##0;0', width: 12 },
+        { header: 'Unit', value: (x) => x.unit, width: 7 },
+        { header: 'Days on hand at end', value: (x) => round(x.doh, 1), format: '0.0', width: 18 },
+        { header: 'Last counted', value: (x) => (x.counted ? asDate(x.counted) : null), format: 'dd-mmm-yyyy', width: 14 },
+      ] as ExportColumn<StockRow>[],
+    },
+    {
+      name: 'Stock counts',
+      rows: countRows,
+      columns: [
+        { header: 'Date', value: (x) => asDate(x.date), format: 'dd-mmm-yyyy', width: 14 },
+        { header: 'Type', value: (x) => x.kind, width: 10 },
+        { header: 'Group', value: (x) => x.group, width: 18 },
+        { header: 'Item', value: (x) => x.item, width: 36 },
+        { header: 'Quantity', value: (x) => x.qty, format: '#,##0', width: 12 },
+        { header: 'Unit', value: (x) => x.unit, width: 7 },
+      ],
+    },
+    { name: 'Orders due', rows: r.orders, columns: ORDER_COLUMNS },
+    activitySheet(r.activity),
+  ];
+}
+
+/** File title for a week's export: "Roastery Week 51 2026 (13 Dec - 19 Dec)". Plain hyphen: browsers drop file names with an en dash. */
+export const weekExportTitle = (sunday: string) => `Roastery ${weekLabel(sunday, true)} (${fmtDay(sunday)} - ${fmtDay(addDays(sunday, 6))})`;

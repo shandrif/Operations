@@ -1,5 +1,5 @@
 import { Hono, type Next } from 'hono';
-import { addDays, isoWeekStart, monthDays } from './roastery-calc';
+import { addDays, monthDays, weekStart } from './roastery-calc';
 import { audit, body, fail, requireAuth, str, type AppEnv, type Ctx } from './lib';
 
 
@@ -281,8 +281,8 @@ r.patch('/orders/:id', async (c) => {
 
 // ---------- weekly report ----------
 
-// Monday of the ISO week, in SQL, so output can be grouped by week.
-const WEEK_OF = (col: string) => `date(${col}, '-' || ((CAST(strftime('%w', ${col}) AS INTEGER) + 6) % 7) || ' days')`;
+// Sunday that starts the week (Sunday to Saturday), in SQL, so output can be grouped by week.
+const WEEK_OF = (col: string) => `date(${col}, '-' || strftime('%w', ${col}) || ' days')`;
 
 async function weeks(c: Ctx, from: string, to: string) {
   const [typed, output] = await c.env.DB.batch([
@@ -302,14 +302,14 @@ async function weeks(c: Ctx, from: string, to: string) {
 
 r.get('/weeks', async (c) => {
   const today = date(c.req.query('today') ?? new Date().toISOString().slice(0, 10), 'Today');
-  const to = isoWeekStart(today);
-  const from = c.req.query('from') ? isoWeekStart(date(c.req.query('from'), 'From')) : addDays(to, -7 * 52);
+  const to = weekStart(today);
+  const from = c.req.query('from') ? weekStart(date(c.req.query('from'), 'From')) : addDays(to, -7 * 52);
   return c.json({ weeks: (await weeks(c, from, to)).reverse() });
 });
 
 r.put('/weeks/:week', async (c) => {
   const w = date(c.req.param('week'), 'Week');
-  if (isoWeekStart(w) !== w) fail(400, 'Week must start on a Monday.');
+  if (weekStart(w) !== w) fail(400, 'Week must start on a Sunday.');
   const b = await body(c);
   const f = {
     weekly_tons: num(b.weekly_tons, 'Weekly tons'),
@@ -326,6 +326,49 @@ r.put('/weeks/:week', async (c) => {
     .run();
   await log(c, 'update', 'week', null, { week_start: w, ...f });
   return c.json({ ok: true });
+});
+
+// Everything that happened in one week (Sunday to Saturday), for the weekly Excel export.
+// tz is the user's offset from UTC in minutes (east positive), so the activity log is cut at local midnight.
+r.get('/weeks/:week/report', async (c) => {
+  const w = date(c.req.param('week'), 'Week');
+  if (weekStart(w) !== w) fail(400, 'Week must start on a Sunday.');
+  const end = addDays(w, 6);
+  const tz = Math.max(-840, Math.min(840, Number(c.req.query('tz')) || 0));
+  const utcAt = (day: string) => new Date(Date.parse(`${day}T00:00:00Z`) - tz * 60000).toISOString().slice(0, 19).replace('T', ' ');
+  const latestOnOrBefore = (cmp: string) =>
+    `SELECT item_id, date, quantity FROM (
+       SELECT *, ROW_NUMBER() OVER (PARTITION BY item_id ORDER BY date DESC) AS n FROM roastery_stock_levels WHERE date ${cmp} ?
+     ) WHERE n = 1`;
+  const db = c.env.DB;
+  const [entries, days, groups, items, counts, before, atEnd, orders, activity] = await db.batch([
+    db.prepare('SELECT date, product_id, quantity FROM roastery_production WHERE date BETWEEN ? AND ?').bind(w, end),
+    db.prepare('SELECT date, day_off, note FROM roastery_days WHERE date BETWEEN ? AND ?').bind(w, end),
+    db.prepare('SELECT * FROM roastery_stock_groups ORDER BY kind, sort_order, id'),
+    db.prepare('SELECT * FROM roastery_stock_items ORDER BY group_id, sort_order, id'),
+    db.prepare('SELECT item_id, date, quantity FROM roastery_stock_levels WHERE date BETWEEN ? AND ? ORDER BY date, item_id').bind(w, end),
+    db.prepare(latestOnOrBefore('<')).bind(w),
+    db.prepare(latestOnOrBefore('<=')).bind(end),
+    db.prepare(
+      `SELECT o.*, g.name AS group_name FROM roastery_orders o LEFT JOIN roastery_stock_groups g ON g.id = o.group_id
+       WHERE o.eta BETWEEN ? AND ? ORDER BY o.eta, o.id`,
+    ).bind(w, end),
+    db.prepare(
+      `SELECT a.id, a.at, a.action, a.entity, a.entity_id, a.details, a.department_id,
+              u.name AS user_name, u.email AS user_email, d.name AS department_name
+       FROM audit_log a LEFT JOIN users u ON u.id = a.user_id LEFT JOIN departments d ON d.id = a.department_id
+       WHERE a.department_id = ? AND a.at >= ? AND a.at < ? ORDER BY a.id`,
+    ).bind(c.get('deptId'), utcAt(w), utcAt(addDays(w, 7))),
+  ]);
+  return c.json({
+    week: (await weeks(c, w, w))[0],
+    days: Array.from({ length: 7 }, (_, i) => addDays(w, i)),
+    entries: entries.results,
+    day_info: days.results,
+    stock: { groups: groups.results, items: items.results, counts: counts.results, before: before.results, at_end: atEnd.results },
+    orders: orders.results,
+    activity: activity.results,
+  });
 });
 
 // ---------- dashboard ----------
@@ -351,7 +394,7 @@ r.get('/summary', async (c) => {
     ).bind(monthStart, today),
     c.env.DB.prepare('SELECT MAX(date) AS date FROM roastery_production'),
   ]);
-  const thisWeek = isoWeekStart(today);
+  const thisWeek = weekStart(today);
   return c.json({
     today,
     month_tons: (month.results[0] as any).tons,

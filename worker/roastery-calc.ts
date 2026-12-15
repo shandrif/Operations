@@ -18,11 +18,21 @@ export function utilisation(weeklyTons: number | null, plannedTons: number | nul
 const ymd = (d: Date) => d.toISOString().slice(0, 10);
 const utc = (s: string) => new Date(`${s}T00:00:00Z`);
 
-/** Monday of the ISO week containing the date (YYYY-MM-DD). */
-export function isoWeekStart(date: string): string {
+/** Sunday that starts the HM week (Sunday to Saturday) containing the date (YYYY-MM-DD). */
+export function weekStart(date: string): string {
   const d = utc(date);
-  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+  d.setUTCDate(d.getUTCDate() - d.getUTCDay());
   return ymd(d);
+}
+
+/**
+ * Week number of a week starting on the given Sunday, counted like Excel's WEEKNUM:
+ * week 1 is the week that holds 1 January. A week that spans New Year belongs to the new year.
+ */
+export function weekNumber(sunday: string): { year: number; week: number } {
+  const year = Number(addDays(sunday, 6).slice(0, 4));
+  const first = weekStart(`${year}-01-01`);
+  return { year, week: Math.round((utc(sunday).getTime() - utc(first).getTime()) / 604800000) + 1 };
 }
 
 export function addDays(date: string, days: number): string {

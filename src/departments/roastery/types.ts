@@ -1,3 +1,5 @@
+import type { AuditEntry } from '@/api';
+
 export interface Product {
   id: number;
   code: string;
@@ -42,6 +44,17 @@ export interface Week {
   planned_tons?: number | null;
   rejected_batches?: number | null;
   note?: string;
+}
+
+/** Everything in one week (Sunday to Saturday), for the weekly export. */
+export interface WeekReport {
+  week: Week;
+  days: string[];
+  entries: Entry[];
+  day_info: DayInfo[];
+  stock: { groups: StockGroup[]; items: StockItem[]; counts: StockLevel[]; before: StockLevel[]; at_end: StockLevel[] };
+  orders: Order[];
+  activity: AuditEntry[];
 }
 
 export interface Summary {

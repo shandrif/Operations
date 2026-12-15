@@ -109,7 +109,9 @@ def read_weekly(wb):
         tons, rejected, planned = (ws.cell(r, c).value for c in (4, 5, 6))
         if tons is None:
             continue
-        start = dt.date.fromisocalendar(year, week, 1)
+        # HM weeks run Sunday to Saturday; week 1 is the week holding 1 January (Excel WEEKNUM).
+        jan1 = dt.date(year, 1, 1)
+        start = jan1 - dt.timedelta(days=(jan1.weekday() + 1) % 7) + dt.timedelta(weeks=week - 1)
         out.append((start, float(tons), float(planned) if planned is not None else None, int(rejected or 0)))
     return out
 

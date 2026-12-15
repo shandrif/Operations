@@ -1,3 +1,7 @@
+import { weekNumber } from '../worker/roastery-calc';
+
+export { weekNumber };
+
 // Number and date formatting used everywhere, so figures look the same on every screen.
 
 const nf = (d: number) => new Intl.NumberFormat('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -29,10 +33,9 @@ export function shiftMonth(m: string, n: number) {
   d.setMonth(d.getMonth() + n);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 }
-/** ISO week number of a Monday date. */
-export function isoWeek(s: string) {
-  const d = asDate(s);
-  d.setDate(d.getDate() + 3 - ((d.getDay() + 6) % 7));
-  const jan4 = new Date(d.getFullYear(), 0, 4);
-  return 1 + Math.round(((d.getTime() - jan4.getTime()) / 86400000 - 3 + ((jan4.getDay() + 6) % 7)) / 7);
+// HM weeks run Sunday to Saturday; the same rules as the API (worker/roastery-calc.ts, with tests).
+/** "Week 51" for the week starting on that Sunday; with year: "Week 51 2026". */
+export function weekLabel(sunday: string, withYear = false) {
+  const { year, week } = weekNumber(sunday);
+  return withYear ? `Week ${week} ${year}` : `Week ${week}`;
 }

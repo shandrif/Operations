@@ -3,7 +3,7 @@ import { computed } from 'vue';
 import { RouterLink } from 'vue-router';
 import { api } from '@/api';
 import { useLoad } from '@/load';
-import { fmt, fmtDate, fmtDay, isoWeek, todayLocal } from '@/format';
+import { fmt, fmtDate, fmtDay, todayLocal, weekLabel } from '@/format';
 import { BlurReveal } from '@/components/ui/blur-reveal';
 import StatCard from '@/components/StatCard.vue';
 import LineChart from '@/components/LineChart.vue';
@@ -26,7 +26,7 @@ const thisWeek = computed(() => s.data.value?.weeks.at(-1));
 const chart = computed(() => {
   const w = s.data.value?.weeks ?? [];
   return {
-    labels: w.map((x) => `W${isoWeek(x.week_start)}`),
+    labels: w.map((x) => weekLabel(x.week_start).replace('Week ', 'W')),
     main: w.map((x) => x.output_tons),
     compare: w.map((x) => x.weekly_tons ?? null),
   };
@@ -67,7 +67,7 @@ const openOrders = computed(() => (o.data.value?.orders ?? []).filter((x) => x.s
   <BlurReveal>
     <div class="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
       <StatCard label="Roasted this month" :value="s.data.value?.month_tons ?? null" :decimals="1" unit="t" :detail="change?.text" :tone="change?.tone" />
-      <StatCard label="This week so far" :value="thisWeek?.output_tons ?? null" :decimals="1" unit="t" :detail="thisWeek ? `Week ${isoWeek(thisWeek.week_start)}, from ${fmtDay(thisWeek.week_start)}` : undefined" />
+      <StatCard label="This week so far" :value="thisWeek?.output_tons ?? null" :decimals="1" unit="t" :detail="thisWeek ? `${weekLabel(thisWeek.week_start)}, from ${fmtDay(thisWeek.week_start)}` : undefined" />
       <StatCard label="Green beans in stock" :value="greenTons" :decimals="1" unit="t" :detail="lowCount ? `${lowCount} ${lowCount === 1 ? 'group' : 'groups'} under ${LOW_DAYS} days` : 'Every group above 7 days'" :tone="lowCount ? 'bad' : undefined" />
       <StatCard label="Orders on the way" :value="openOrders.length" :detail="openOrders[0]?.eta ? `Next arrives ${fmtDate(openOrders[0].eta)}` : undefined" />
     </div>

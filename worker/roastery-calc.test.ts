@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { daysOnHand, isoWeekStart, monthDays, tons, utilisation, weekOutputTons } from './roastery-calc';
+import { daysOnHand, monthDays, tons, utilisation, weekNumber, weekOutputTons, weekStart } from './roastery-calc';
 
 describe('tons', () => {
   it('converts 250 g bags to tons', () => expect(tons(29640, 0.25)).toBeCloseTo(7.41));
@@ -20,10 +20,21 @@ describe('utilisation', () => {
   it('is null when a figure is missing', () => expect(utilisation(null, 50)).toBeNull());
 });
 
-describe('isoWeekStart', () => {
-  it('returns the Monday for a Sunday', () => expect(isoWeekStart('2026-12-13')).toBe('2026-12-07'));
-  it('returns the same day for a Monday', () => expect(isoWeekStart('2026-12-07')).toBe('2026-12-07'));
-  it('crosses a month boundary', () => expect(isoWeekStart('2026-12-01')).toBe('2026-11-30'));
+describe('weekStart (HM weeks run Sunday to Saturday)', () => {
+  it('returns the Sunday for a Tuesday', () => expect(weekStart('2026-12-15')).toBe('2026-12-13'));
+  it('returns the same day for a Sunday', () => expect(weekStart('2026-12-13')).toBe('2026-12-13'));
+  it('returns the Sunday before for a Saturday', () => expect(weekStart('2026-12-19')).toBe('2026-12-13'));
+  it('crosses a month boundary', () => expect(weekStart('2026-12-02')).toBe('2026-11-29'));
+  it('crosses a year boundary', () => expect(weekStart('2027-01-01')).toBe('2026-12-27'));
+});
+
+describe('weekNumber (week 1 is the week with 1 January, as in Excel WEEKNUM)', () => {
+  it('numbers a mid-year week', () => expect(weekNumber('2026-12-13')).toEqual({ year: 2026, week: 51 }));
+  it('matches the first week of the old weekly sheet', () => expect(weekNumber('2024-04-21')).toEqual({ year: 2024, week: 17 }));
+  it('gives week 1 to the week that holds 1 January', () => expect(weekNumber('2025-12-28')).toEqual({ year: 2026, week: 1 }));
+  it('counts a week that starts in December toward the new year', () => expect(weekNumber('2026-12-27')).toEqual({ year: 2027, week: 1 }));
+  it('gives the last full week of the year its own number', () => expect(weekNumber('2026-12-20')).toEqual({ year: 2026, week: 52 }));
+  it('handles a year that starts on Sunday', () => expect(weekNumber('2023-01-01')).toEqual({ year: 2023, week: 1 }));
 });
 
 describe('weekOutputTons', () => {
