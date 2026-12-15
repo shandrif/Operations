@@ -221,7 +221,9 @@ r.patch('/stock/items/:id', async (c) => {
   const it = await c.env.DB.prepare('UPDATE roastery_stock_items SET name = ?, note = ?, active = ? WHERE id = ? RETURNING *')
     .bind(name, note, active, id)
     .first();
-  await log(c, 'update', 'stock item', id, { name, note, active: !!active });
+  // Removing or putting back a lot reads as its own action in the activity log.
+  const action = active === cur.active ? 'update' : active ? 'restore' : 'remove';
+  await log(c, action, 'stock item', id, { name, note, active: !!active });
   return c.json({ item: it });
 });
 

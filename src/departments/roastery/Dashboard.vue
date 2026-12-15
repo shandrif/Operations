@@ -57,7 +57,7 @@ const greenTons = computed(() => {
   if (!d) return null;
   const latest = latestLevels(d.levels);
   const ids = new Set(d.groups.filter((g) => g.kind === 'green').map((g) => g.id));
-  return d.items.filter((i) => ids.has(i.group_id)).reduce((sum, i) => sum + (latest.get(i.id)?.now.quantity ?? 0), 0) / 1000;
+  return d.items.filter((i) => i.active && ids.has(i.group_id)).reduce((sum, i) => sum + (latest.get(i.id)?.now.quantity ?? 0), 0) / 1000;
 });
 const openOrders = computed(() => (o.data.value?.orders ?? []).filter((x) => x.status === 'ordered' || x.status === 'on_the_way'));
 </script>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { Pencil, Plus } from 'lucide-vue-next';
+import { Pencil, Plus, Trash2 } from 'lucide-vue-next';
 import { api } from '@/api';
 import { useLoad } from '@/load';
 import { fmt, fmtDate, todayLocal } from '@/format';
@@ -12,6 +12,10 @@ const { data, error, reload } = useLoad(() => api<Stock>('/roastery/stock'));
 const latest = computed(() => latestLevels(data.value?.levels ?? []));
 const lastCount = computed(() => (data.value?.levels ?? []).reduce((m, l) => (l.date > m ? l.date : m), ''));
 
+// Removed lots stay in the database with their history; this shows them so they can be put back.
+const showRemoved = ref(false);
+const removedCount = computed(() => (data.value?.items ?? []).filter((i) => !i.active).length);
+
 const sections = computed(() =>
   (['green', 'roasted'] as const).map((kind) => ({
     kind,
@@ -20,13 +24,13 @@ const sections = computed(() =>
       .filter((g) => g.kind === kind)
       .map((g) => {
         const items = (data.value?.items ?? [])
-          .filter((i) => i.group_id === g.id && i.active)
+          .filter((i) => i.group_id === g.id && (i.active || showRemoved.value))
           .map((i) => {
             const l = latest.value.get(i.id);
             const qty = l?.now.quantity ?? 0;
             return { ...i, qty, date: l?.now.date, before: l?.before?.quantity, doh: daysOnHand(qty, g.monthly_target) };
           });
-        const qty = items.reduce((s, i) => s + i.qty, 0);
+        const qty = items.filter((i) => i.active).reduce((s, i) => s + i.qty, 0);
         return { ...g, items, qty, doh: daysOnHand(qty, g.monthly_target) };
       }),
   })),
@@ -85,17 +89,17 @@ async function saveGroup() {
 }
 
 // ---------- item ----------
-const item = ref<{ id?: number; group_id: number; name: string; note: string; active: boolean } | null>(null);
+const item = ref<{ id?: number; group_id: number; name: string; note: string } | null>(null);
 function openItem(g: StockGroup, i?: StockItem) {
   formError.value = null;
-  item.value = i ? { id: i.id, group_id: g.id, name: i.name, note: i.note, active: !!i.active } : { group_id: g.id, name: '', note: '', active: true };
+  item.value = i ? { id: i.id, group_id: g.id, name: i.name, note: i.note } : { group_id: g.id, name: '', note: '' };
 }
 async function saveItem() {
   busy.value = true;
   formError.value = null;
   try {
     const it = item.value!;
-    if (it.id) await api(`/roastery/stock/items/${it.id}`, { method: 'PATCH', body: { name: it.name, note: it.note, active: it.active } });
+    if (it.id) await api(`/roastery/stock/items/${it.id}`, { method: 'PATCH', body: { name: it.name, note: it.note } });
     else await api('/roastery/stock/items', { body: { group_id: it.group_id, name: it.name, note: it.note } });
     item.value = null;
     reload();
@@ -105,6 +109,22 @@ async function saveItem() {
     busy.value = false;
   }
 }
+// ---------- remove / put back ----------
+const removing = ref<{ id: number; name: string; group: string; qty: number; unit: string } | null>(null);
+async function setActive(id: number, active: boolean) {
+  busy.value = true;
+  formError.value = null;
+  try {
+    await api(`/roastery/stock/items/${id}`, { method: 'PATCH', body: { active } });
+    removing.value = null;
+    reload();
+  } catch (e) {
+    formError.value = (e as Error).message;
+  } finally {
+    busy.value = false;
+  }
+}
+
 const groupName = (id: number) => data.value?.groups.find((g) => g.id === id)?.name ?? '';
 </script>
 
@@ -112,7 +132,12 @@ const groupName = (id: number) => data.value?.groups.find((g) => g.id === id)?.n
   <ErrorBox :error="error" />
   <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
     <p class="text-ink-2">Last count {{ fmtDate(lastCount) }}. Days on hand = quantity ÷ monthly target × 30.</p>
-    <button class="btn" @click="openCount">Update stock</button>
+    <div class="flex items-center gap-4">
+      <label v-if="removedCount" class="flex items-center gap-2 text-[13px] text-ink-2">
+        <input v-model="showRemoved" type="checkbox" class="h-4 w-4 accent-ink" />Show removed ({{ removedCount }})
+      </label>
+      <button class="btn" @click="openCount">Update stock</button>
+    </div>
   </div>
 
   <section v-for="sec in sections" :key="sec.kind" class="mb-8">
@@ -136,9 +161,10 @@ const groupName = (id: number) => data.value?.groups.find((g) => g.id === id)?.n
         </div>
         <table class="table">
           <tbody>
-            <tr v-for="i in g.items" :key="i.id">
+            <tr v-for="i in g.items" :key="i.id" :class="i.active ? '' : 'text-ink-3'">
               <td>
-                <button class="group flex items-center gap-1.5 text-left" @click="openItem(g, i)">
+                <span v-if="!i.active">{{ i.name }} <span class="text-[13px]">· removed</span></span>
+                <button v-else class="group flex items-center gap-1.5 text-left" @click="openItem(g, i)">
                   {{ i.name }}<Pencil :size="12" :stroke-width="1.5" class="text-ink-3 opacity-0 transition-opacity group-hover:opacity-100" />
                 </button>
                 <p v-if="i.note" class="text-[13px] text-ink-3">{{ i.note }}</p>
@@ -149,8 +175,20 @@ const groupName = (id: number) => data.value?.groups.find((g) => g.id === id)?.n
                   {{ i.qty > i.before ? '+' : '' }}{{ fmt(i.qty - i.before) }} vs last count
                 </p>
               </td>
-              <td class="num w-24 whitespace-nowrap text-ink-2" :class="i.doh != null && i.doh < LOW_DAYS && i.qty > 0 ? 'text-bad' : ''">
-                {{ i.doh == null ? '' : `${fmt(i.doh, 1)} d` }}
+              <td class="num w-24 whitespace-nowrap text-ink-2" :class="i.active && i.doh != null && i.doh < LOW_DAYS && i.qty > 0 ? 'text-bad' : ''">
+                {{ !i.active || i.doh == null ? '' : `${fmt(i.doh, 1)} d` }}
+              </td>
+              <td class="w-12 pl-0 text-right">
+                <button v-if="!i.active" class="text-[13px] whitespace-nowrap text-tan-ink hover:text-ink" :disabled="busy" @click="setActive(i.id, true)">Put back</button>
+                <button
+                  v-else
+                  class="inline-flex h-8 w-8 items-center justify-center rounded-md text-ink-3 transition-colors hover:bg-raised hover:text-bad focus-visible:outline-2 focus-visible:outline-tan"
+                  :aria-label="`Remove ${i.name}`"
+                  :title="`Remove ${i.name}`"
+                  @click="formError = null; removing = { id: i.id, name: i.name, group: g.name, qty: i.qty, unit: g.unit }"
+                >
+                  <Trash2 :size="14" :stroke-width="1.5" />
+                </button>
               </td>
             </tr>
           </tbody>
@@ -170,7 +208,7 @@ const groupName = (id: number) => data.value?.groups.find((g) => g.id === id)?.n
         <h3 class="mb-2 font-semibold">{{ sec.title }}</h3>
         <div class="divide-y divide-line rounded-lg border border-line">
           <template v-for="g in sec.groups" :key="g.id">
-            <div v-for="i in g.items" :key="i.id" class="flex items-center gap-3 px-3 py-2">
+            <div v-for="i in g.items.filter((x) => x.active)" :key="i.id" class="flex items-center gap-3 px-3 py-2">
               <label :for="`s${i.id}`" class="min-w-0 flex-1 text-sm"><span class="block truncate">{{ i.name }}</span><span class="text-xs text-ink-3">{{ g.name }}</span></label>
               <input :id="`s${i.id}`" v-model="count.values[i.id]" class="input h-9 w-32 text-right tabular-nums" type="number" min="0" step="any" inputmode="decimal" />
               <span class="w-8 text-[13px] text-ink-3">{{ g.unit }}</span>
@@ -205,11 +243,25 @@ const groupName = (id: number) => data.value?.groups.find((g) => g.id === id)?.n
       <ErrorBox :error="formError" />
       <div class="field"><label class="label" for="in">Name</label><input id="in" v-model="item.name" class="input" required maxlength="120" /></div>
       <div class="field"><label class="label" for="io">Note</label><input id="io" v-model="item.note" class="input" maxlength="500" placeholder="Optional" /></div>
-      <label v-if="item.id" class="mb-4 flex items-center gap-2 text-sm"><input v-model="item.active" type="checkbox" class="h-4 w-4 accent-ink" />Show in stock lists</label>
       <div class="flex justify-end gap-2">
         <button type="button" class="btn btn-quiet" @click="item = null">Cancel</button>
         <button class="btn" :disabled="busy">Save</button>
       </div>
     </form>
+  </Modal>
+
+  <Modal v-if="removing" :title="`Remove ${removing.name}`" @close="removing = null">
+    <ErrorBox :error="formError" />
+    <p class="mb-2 text-ink-2">
+      {{ removing.name }} will no longer show in {{ removing.group }}, in stock counts or in the export.
+      Its past counts stay in the history, and you can put it back with Show removed.
+    </p>
+    <p v-if="removing.qty > 0" class="mb-2 font-medium text-bad">
+      The last count still has {{ fmt(removing.qty) }} {{ removing.unit }} of it. That will stop counting toward {{ removing.group }}.
+    </p>
+    <div class="mt-5 flex justify-end gap-2">
+      <button type="button" class="btn btn-quiet" @click="removing = null">Cancel</button>
+      <button class="btn btn-danger" :disabled="busy" @click="setActive(removing.id, false)">{{ busy ? 'Removing…' : 'Remove' }}</button>
+    </div>
   </Modal>
 </template>

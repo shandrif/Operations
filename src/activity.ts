@@ -8,6 +8,8 @@ const ACTIONS: Record<string, string> = {
   create: 'Created',
   update: 'Updated',
   delete: 'Deleted',
+  remove: 'Removed',
+  restore: 'Put back',
 };
 
 const details = (e: AuditEntry): Record<string, any> | null => {
