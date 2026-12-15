@@ -27,7 +27,7 @@ import {
   type UserRow,
 } from './lib';
 import roastery from './roastery';
-import { daily, logEmail, sendMail } from './notify';
+import { daily, logEmail, sendMail, testMail, TEST_KINDS, type TestKind } from './notify';
 import { resetEmail, welcomeEmail } from './emails';
 
 export type { Env } from './lib';
@@ -292,6 +292,19 @@ app.post('/users/:id/reset-password', async (c) => {
     ? await emailAccount(c.env, c.get('user').id, u.department_id, u, resetEmail({ name: u.name, email: u.email, password, url: c.env.APP_URL }), 'password reset')
     : false;
   return c.json({ temporary_password: password, emailed });
+});
+
+/** Send one test email of the chosen kind to this user, whatever their notification settings. */
+app.post('/users/:id/test-email', async (c) => {
+  const u = await c.env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(Number(c.req.param('id'))).first<UserRow>();
+  if (!u) return fail(404, 'User not found.');
+  const kind = (await body(c)).kind as TestKind;
+  if (!TEST_KINDS.includes(kind)) fail(400, 'Choose which email to send.');
+  const mail = await testMail(c.env, kind, u.name, new Date());
+  const to = { name: u.name, email: u.email };
+  const sent = await sendMail(c.env, to, mail);
+  if (sent) await logEmail(c.env, u.department_id, c.get('user').id, `test ${kind}`, [to], mail.subject);
+  return c.json({ sent, subject: mail.subject });
 });
 
 /** Email a user their sign-in details; the admin still sees the password in case it does not arrive. */

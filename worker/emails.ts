@@ -223,3 +223,37 @@ ${orderText.map((l) => `- ${l}`).join('\n')}
 Download the full week as Excel from the weekly report: ${o.url}/d/roastery/weekly`,
   };
 }
+
+// ---------- test emails (sent by the admin from the Users page) ----------
+
+export function testEmail(o: { name: string; url: string }): Mail {
+  return {
+    subject: 'Test: HM Operations email is working',
+    html: layout({
+      title: `Hello ${o.name}`,
+      body: p('This is a test from HM Operations. If you can read it, email is working.'),
+      button: { label: 'Open HM Operations', href: o.url },
+      url: o.url,
+      optional: false,
+    }),
+    text: `Hello ${o.name}
+
+This is a test from HM Operations. If you can read it, email is working.
+
+${o.url}`,
+  };
+}
+
+const TEST_NOTE = 'This is a test sent by the admin, with today’s data. Nothing has changed.';
+
+/** Mark a real email as a test: in the subject and as a line at the top. */
+export function asTest(m: Mail): Mail {
+  return {
+    subject: `Test: ${m.subject}`,
+    html: m.html.replace(
+      '<div style="background:#ffffff',
+      `<p style="margin:0 0 12px;padding:10px 14px;border-radius:10px;background:#fbf6ef;font-size:13px;color:#6b655c">${esc(TEST_NOTE)}</p><div style="background:#ffffff`,
+    ),
+    text: `${TEST_NOTE}\n\n${m.text}`,
+  };
+}

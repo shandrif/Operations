@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { lowStockChange, lowStockEmail, orderReminderEmail, resetEmail, riyadhDate, weeklyEmail, welcomeEmail } from './emails';
+import { asTest, lowStockChange, lowStockEmail, orderReminderEmail, resetEmail, riyadhDate, testEmail, weeklyEmail, welcomeEmail } from './emails';
 
 const URL = 'https://ops.hmreport.com';
 
@@ -106,5 +106,20 @@ describe('weekly email', () => {
     expect(m.text).toContain('Utilisation: —');
     expect(m.text).toContain('Every stock group is at 7 days or more');
     expect(m.text).toContain('No green bean orders due this week');
+  });
+});
+
+describe('test emails', () => {
+  it('a plain test says email works and carries no password', () => {
+    const m = testEmail({ name: 'Shuja', url: URL });
+    expect(m.subject).toBe('Test: HM Operations email is working');
+    expect(m.text).toContain('Shuja');
+    expect(m.html).toContain(URL);
+  });
+  it('marks a real email as a test in the subject and body', () => {
+    const m = asTest(orderReminderEmail({ eta: '2026-12-16', url: URL, orders: [{ description: 'Brazil', group_name: null, supplier: 'X' }] }));
+    expect(m.subject).toBe('Test: Arriving tomorrow: Brazil');
+    expect(m.html).toContain('This is a test');
+    expect(m.text.startsWith('This is a test')).toBe(true);
   });
 });

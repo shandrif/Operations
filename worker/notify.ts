@@ -2,10 +2,12 @@
 import type { Env } from './lib';
 import { daysOnHand, addDays, weekStart } from './roastery-calc';
 import {
+  asTest,
   lowStockChange,
   lowStockEmail,
   orderReminderEmail,
   riyadhDate,
+  testEmail,
   weeklyEmail,
   type DueOrder,
   type LowGroup,
@@ -162,14 +164,14 @@ export async function weeklyReport(env: Env, today: string) {
   const key = `weekly:${sunday}`;
   if (!(await claim(env, key))) return;
   try {
-    if (!(await sendWeekly(env, deptId, today, sunday, end))) await release(env, [key]);
+    if (!(await sendToSubscribers(env, deptId, 'notify_weekly', await weeklyMail(env, today, sunday, end)))) await release(env, [key]);
   } catch (e) {
     await release(env, [key]);
     throw e;
   }
 }
 
-async function sendWeekly(env: Env, deptId: number, today: string, sunday: string, end: string) {
+async function weeklyMail(env: Env, today: string, sunday: string, end: string) {
   const db = env.DB;
   const [out, typed, days, orders] = await db.batch([
     db.prepare(
@@ -186,7 +188,7 @@ async function sendWeekly(env: Env, deptId: number, today: string, sunday: strin
   const o = out.results[0] as { tons: number; production_days: number };
   const w = (typed.results[0] ?? {}) as { weekly_tons?: number | null; planned_tons?: number | null; rejected_batches?: number | null };
   const low = (await groupLevels(env)).filter((g) => g.doh != null && g.doh < LOW_DAYS).map((g) => ({ name: g.name, kind: g.kind, doh: g.doh! }));
-  const mail = weeklyEmail({
+  return weeklyEmail({
     url: env.APP_URL,
     sunday,
     output_tons: o.tons,
@@ -198,7 +200,37 @@ async function sendWeekly(env: Env, deptId: number, today: string, sunday: strin
     low,
     orders: orders.results as { description: string; eta: string }[],
   });
-  return sendToSubscribers(env, deptId, 'notify_weekly', mail);
+}
+
+export const TEST_KINDS = ['account', 'weekly', 'low_stock', 'orders'] as const;
+export type TestKind = (typeof TEST_KINDS)[number];
+
+/**
+ * One email of each kind, built from today's data, for the admin to test with.
+ * Nothing is claimed in email_state, so the real alerts still go out.
+ * Where there is nothing to report today, it shows the nearest real data or an example.
+ */
+export async function testMail(env: Env, kind: TestKind, name: string, now: Date): Promise<Mail> {
+  const today = riyadhDate(now);
+  if (kind === 'account') return testEmail({ name, url: env.APP_URL });
+  if (kind === 'weekly') {
+    const sunday = addDays(weekStart(today), -7);
+    return asTest(await weeklyMail(env, today, sunday, addDays(sunday, 6)));
+  }
+  if (kind === 'low_stock') {
+    const ranked = (await groupLevels(env)).filter((g) => g.doh != null).sort((a, b) => a.doh! - b.doh!);
+    const low = ranked.filter((g) => g.doh! < LOW_DAYS);
+    const groups: LowGroup[] = (low.length ? low : ranked.slice(0, 3)).map((g) => ({ ...g, doh: g.doh! }));
+    if (!groups.length) groups.push({ name: 'Example group', kind: 'Green', qty: 120, unit: 'kg', doh: 4.5 });
+    return asTest(lowStockEmail({ date: today, url: env.APP_URL, groups }));
+  }
+  const { results } = await env.DB.prepare(
+    `SELECT o.description, o.supplier, g.name AS group_name FROM roastery_orders o
+     LEFT JOIN roastery_stock_groups g ON g.id = o.group_id
+     WHERE o.status IN ('ordered', 'on_the_way') ORDER BY o.eta IS NULL, o.eta, o.id LIMIT 3`,
+  ).all<DueOrder>();
+  const orders = results.length ? results : [{ description: 'Example order', group_name: null, supplier: 'Example supplier' }];
+  return asTest(orderReminderEmail({ eta: addDays(today, 1), url: env.APP_URL, orders }));
 }
 
 /** Runs every morning at 07:00 Riyadh time. */

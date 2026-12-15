@@ -63,6 +63,33 @@ async function reset(u: User) {
   }
 }
 
+const KINDS = [
+  { key: 'account', label: 'Simple test', hint: 'A short message that says email is working' },
+  { key: 'weekly', label: 'Weekly roastery report', hint: 'Last week’s report, as sent on Sundays' },
+  { key: 'low_stock', label: 'Low stock alert', hint: 'Groups under 7 days now, or the lowest ones if none are' },
+  { key: 'orders', label: 'Order arrival reminder', hint: 'The next open green bean orders' },
+] as const;
+const testing = ref<User | null>(null);
+const testKind = ref<(typeof KINDS)[number]['key']>('account');
+const testResult = ref<{ ok: boolean; text: string } | null>(null);
+
+async function sendTest() {
+  const u = testing.value!;
+  busy.value = true;
+  formError.value = null;
+  try {
+    const r = await api<{ sent: boolean; subject: string }>(`/users/${u.id}/test-email`, { body: { kind: testKind.value } });
+    testResult.value = r.sent
+      ? { ok: true, text: `Sent “${r.subject}” to ${u.email}. It can take a minute to arrive.` }
+      : { ok: false, text: `The test email to ${u.email} did not go out. Check that BREVO_API_KEY is set in Cloudflare.` };
+    testing.value = null;
+  } catch (e) {
+    formError.value = (e as Error).message;
+  } finally {
+    busy.value = false;
+  }
+}
+
 async function toggle(u: User) {
   error.value = null;
   try {
@@ -91,6 +118,11 @@ async function toggle(u: User) {
     <button class="btn btn-quiet btn-sm" @click="secret = null">Done</button>
   </div>
 
+  <div v-if="testResult" class="flex flex-wrap items-center gap-x-3 gap-y-2" :class="testResult.ok ? 'notice' : 'error'">
+    <span>{{ testResult.text }}</span>
+    <button class="btn btn-quiet btn-sm" @click="testResult = null">Done</button>
+  </div>
+
   <div class="card overflow-x-auto">
     <table class="table">
       <thead><tr><th>Name</th><th>Role</th><th>Department</th><th>Last sign-in</th><th>Status</th><th /></tr></thead>
@@ -109,6 +141,7 @@ async function toggle(u: User) {
             <div class="flex justify-end gap-2">
               <button class="btn btn-quiet btn-sm" @click="open(u)">Edit</button>
               <button class="btn btn-quiet btn-sm" @click="reset(u)">Reset password</button>
+              <button v-if="u.active" class="btn btn-quiet btn-sm" @click="testing = u; formError = null; testResult = null">Test email</button>
               <button v-if="u.id !== auth.user?.id" class="btn btn-sm" :class="u.active ? 'btn-danger' : 'btn-quiet'" @click="toggle(u)">
                 {{ u.active ? 'Deactivate' : 'Reactivate' }}
               </button>
@@ -118,6 +151,21 @@ async function toggle(u: User) {
       </tbody>
     </table>
   </div>
+
+  <Modal v-if="testing" :title="`Send a test email to ${testing.name}`" @close="testing = null">
+    <form @submit.prevent="sendTest">
+      <ErrorBox :error="formError" />
+      <p class="mb-4 text-[13px] text-ink-2">Goes only to {{ testing.email }}, even if they turned this email off. Nothing in the app changes.</p>
+      <label v-for="k in KINDS" :key="k.key" class="mb-2 flex cursor-pointer items-start gap-3 rounded-[10px] border border-line px-3 py-2.5 has-[:checked]:border-ink">
+        <input v-model="testKind" type="radio" name="kind" :value="k.key" class="mt-1 accent-[#1d1b17]" />
+        <span><span class="block font-medium">{{ k.label }}</span><span class="block text-[13px] text-ink-3">{{ k.hint }}</span></span>
+      </label>
+      <div class="mt-4 flex justify-end gap-2">
+        <button type="button" class="btn btn-quiet" @click="testing = null">Cancel</button>
+        <button class="btn" :disabled="busy">{{ busy ? 'Sending…' : 'Send test' }}</button>
+      </div>
+    </form>
+  </Modal>
 
   <Modal v-if="editing" :title="editing === 'new' ? 'Add user' : `Edit ${editing.name}`" @close="editing = null">
     <form @submit.prevent="save">
