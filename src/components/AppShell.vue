@@ -61,7 +61,7 @@ async function signOut() {
         <p class="font-medium text-card">{{ auth.user?.name }}</p>
         <p class="text-side-muted">{{ isAdmin ? 'Admin' : `${auth.department?.name ?? ''} manager` }}</p>
         <div class="mt-3 flex gap-4">
-          <RouterLink to="/account" class="flex items-center gap-1.5 text-side-text transition-colors hover:text-card"><KeyRound :size="14" :stroke-width="1.5" />Password</RouterLink>
+          <RouterLink to="/account" class="flex items-center gap-1.5 text-side-text transition-colors hover:text-card"><KeyRound :size="14" :stroke-width="1.5" />Account</RouterLink>
           <button class="flex items-center gap-1.5 text-side-text transition-colors hover:text-card" @click="signOut"><LogOut :size="14" :stroke-width="1.5" />Sign out</button>
         </div>
       </div>

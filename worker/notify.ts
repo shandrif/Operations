@@ -1,0 +1,182 @@
+// Sending email through Brevo, and the roastery alerts that use it.
+import type { Env } from './lib';
+import { daysOnHand, addDays, weekStart } from './roastery-calc';
+import {
+  lowStockChange,
+  lowStockEmail,
+  orderReminderEmail,
+  riyadhDate,
+  weeklyEmail,
+  type DueOrder,
+  type LowGroup,
+  type Mail,
+} from './emails';
+
+export const LOW_DAYS = 7;
+type Kind = 'notify_weekly' | 'notify_low_stock' | 'notify_orders';
+interface To {
+  email: string;
+  name: string;
+}
+
+/**
+ * Send one email to one person. Returns false (and logs) instead of throwing, so a Brevo
+ * problem never breaks the action that triggered the email.
+ */
+export async function sendMail(env: Env, to: To, mail: Mail): Promise<boolean> {
+  if (!env.BREVO_API_KEY) {
+    console.log(`email skipped, no BREVO_API_KEY: "${mail.subject}" to ${to.name}`);
+    return false;
+  }
+  try {
+    const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: {
+        'api-key': env.BREVO_API_KEY,
+        'content-type': 'application/json',
+        accept: 'application/json',
+        ...(env.BREVO_SANDBOX ? { 'X-Sib-Sandbox': 'drop' } : {}),
+      },
+      body: JSON.stringify({
+        sender: { id: Number(env.BREVO_SENDER_ID) },
+        to: [to],
+        subject: mail.subject,
+        htmlContent: mail.html,
+        textContent: mail.text,
+      }),
+    });
+    if (!res.ok) console.error(`email failed ${res.status}: ${(await res.text()).slice(0, 300)}`);
+    return res.ok;
+  } catch (e) {
+    console.error('email failed', e);
+    return false;
+  }
+}
+
+/** Record a sent email in the activity log. user_id is set when a person's action caused it. */
+export async function logEmail(env: Env, departmentId: number | null, userId: number | null, kind: string, sent: To[], subject: string) {
+  if (!sent.length) return;
+  await env.DB.prepare(
+    "INSERT INTO audit_log (user_id, department_id, action, entity, details) VALUES (?, ?, 'email', 'email', ?)",
+  )
+    .bind(userId, departmentId, JSON.stringify({ kind, subject, to: sent.map((t) => t.name) }))
+    .run();
+}
+
+/** Send one email to everyone who can see the department and has this email turned on. */
+async function sendToSubscribers(env: Env, deptId: number, kind: Kind, mail: Mail, userId: number | null = null) {
+  const { results } = await env.DB.prepare(
+    `SELECT email, name FROM users WHERE active = 1 AND ${kind} = 1 AND (role = 'admin' OR department_id = ?)`,
+  )
+    .bind(deptId)
+    .all<To>();
+  const sent: To[] = [];
+  for (const to of results) if (await sendMail(env, to, mail)) sent.push(to);
+  await logEmail(env, deptId, userId, kind.replace('notify_', ''), sent, mail.subject);
+}
+
+const roasteryId = async (env: Env) =>
+  (await env.DB.prepare("SELECT id FROM departments WHERE slug = 'roastery' AND active = 1").first<{ id: number }>())?.id;
+
+/** Days on hand per stock group from each active item's latest count, like the dashboard. */
+async function groupLevels(env: Env) {
+  const { results } = await env.DB.prepare(
+    `SELECT g.id, g.name, g.kind, g.unit, g.monthly_target, COALESCE(SUM(l.quantity), 0) AS qty
+     FROM roastery_stock_groups g
+     LEFT JOIN roastery_stock_items i ON i.group_id = g.id AND i.active = 1
+     LEFT JOIN (
+       SELECT item_id, quantity FROM (
+         SELECT item_id, quantity, ROW_NUMBER() OVER (PARTITION BY item_id ORDER BY date DESC) AS n FROM roastery_stock_levels
+       ) WHERE n = 1
+     ) l ON l.item_id = i.id
+     GROUP BY g.id ORDER BY g.kind, g.sort_order, g.id`,
+  ).all<{ id: number; name: string; kind: string; unit: string; monthly_target: number | null; qty: number }>();
+  return results.map((g) => ({ ...g, doh: daysOnHand(g.qty, g.monthly_target) }));
+}
+
+/** After a stock count: email groups that just fell under 7 days. */
+export async function checkLowStock(env: Env, countDate: string, userId: number) {
+  // Without a key nothing is sent, so leave the alert state alone for when email is set up.
+  if (!env.BREVO_API_KEY) return;
+  const deptId = await roasteryId(env);
+  if (!deptId) return;
+  const groups = await groupLevels(env);
+  const { results } = await env.DB.prepare("SELECT key FROM email_state WHERE key LIKE 'low:%'").all<{ key: string }>();
+  const alerted = new Set(results.map((r) => Number(r.key.slice(4))));
+  const { newlyLow, recovered } = lowStockChange(groups, alerted, LOW_DAYS);
+  const stmts = [
+    ...newlyLow.map((id) => env.DB.prepare('INSERT OR IGNORE INTO email_state (key) VALUES (?)').bind(`low:${id}`)),
+    ...recovered.map((id) => env.DB.prepare('DELETE FROM email_state WHERE key = ?').bind(`low:${id}`)),
+  ];
+  if (stmts.length) await env.DB.batch(stmts);
+  if (!newlyLow.length) return;
+  const low: LowGroup[] = groups.filter((g) => newlyLow.includes(g.id)).map((g) => ({ ...g, doh: g.doh! }));
+  await sendToSubscribers(env, deptId, 'notify_low_stock', lowStockEmail({ date: countDate, url: env.APP_URL, groups: low }), userId);
+}
+
+/** Claim a key in email_state; false if it was already there (already sent). */
+const claim = async (env: Env, key: string) =>
+  ((await env.DB.prepare('INSERT OR IGNORE INTO email_state (key) VALUES (?)').bind(key).run()).meta.changes ?? 0) > 0;
+
+/** Day before an order's ETA: one reminder per order per date. */
+export async function orderReminders(env: Env, today: string) {
+  const deptId = await roasteryId(env);
+  if (!deptId) return;
+  const eta = addDays(today, 1);
+  const { results } = await env.DB.prepare(
+    `SELECT o.id, o.description, o.supplier, g.name AS group_name FROM roastery_orders o
+     LEFT JOIN roastery_stock_groups g ON g.id = o.group_id
+     WHERE o.eta = ? AND o.status IN ('ordered', 'on_the_way') ORDER BY o.id`,
+  )
+    .bind(eta)
+    .all<DueOrder & { id: number }>();
+  const due: DueOrder[] = [];
+  for (const o of results) if (await claim(env, `eta:${o.id}:${eta}`)) due.push(o);
+  if (due.length) await sendToSubscribers(env, deptId, 'notify_orders', orderReminderEmail({ eta, url: env.APP_URL, orders: due }));
+}
+
+/** On Sunday: the report for the week that ended yesterday (Sunday to Saturday). */
+export async function weeklyReport(env: Env, today: string) {
+  const deptId = await roasteryId(env);
+  if (!deptId || weekStart(today) !== today) return;
+  const sunday = addDays(today, -7);
+  const end = addDays(sunday, 6);
+  if (!(await claim(env, `weekly:${sunday}`))) return;
+  const db = env.DB;
+  const [out, typed, days, orders] = await db.batch([
+    db.prepare(
+      `SELECT COALESCE(SUM(p.quantity * COALESCE(pr.kg_per_unit, 0)), 0) / 1000.0 AS tons,
+              COUNT(DISTINCT CASE WHEN p.quantity > 0 THEN p.date END) AS production_days
+       FROM roastery_production p JOIN roastery_products pr ON pr.id = p.product_id WHERE p.date BETWEEN ? AND ?`,
+    ).bind(sunday, end),
+    db.prepare('SELECT weekly_tons, planned_tons, rejected_batches FROM roastery_weeks WHERE week_start = ?').bind(sunday),
+    db.prepare('SELECT COUNT(*) AS n FROM roastery_days WHERE day_off = 1 AND date BETWEEN ? AND ?').bind(sunday, end),
+    db.prepare(
+      `SELECT description, eta FROM roastery_orders WHERE eta BETWEEN ? AND ? AND status IN ('ordered', 'on_the_way') ORDER BY eta, id`,
+    ).bind(today, addDays(today, 6)),
+  ]);
+  const o = out.results[0] as { tons: number; production_days: number };
+  const w = (typed.results[0] ?? {}) as { weekly_tons?: number | null; planned_tons?: number | null; rejected_batches?: number | null };
+  const low = (await groupLevels(env)).filter((g) => g.doh != null && g.doh < LOW_DAYS).map((g) => ({ name: g.name, kind: g.kind, doh: g.doh! }));
+  const mail = weeklyEmail({
+    url: env.APP_URL,
+    sunday,
+    output_tons: o.tons,
+    weekly_tons: w.weekly_tons ?? null,
+    planned_tons: w.planned_tons ?? null,
+    rejected_batches: w.rejected_batches ?? null,
+    production_days: o.production_days,
+    days_off: (days.results[0] as { n: number }).n,
+    low,
+    orders: orders.results as { description: string; eta: string }[],
+  });
+  await sendToSubscribers(env, deptId, 'notify_weekly', mail);
+}
+
+/** Runs every morning at 07:00 Riyadh time. */
+export async function daily(env: Env, now: Date) {
+  if (!env.BREVO_API_KEY) return console.log('daily emails skipped, no BREVO_API_KEY');
+  const today = riyadhDate(now);
+  await orderReminders(env, today);
+  await weeklyReport(env, today);
+}

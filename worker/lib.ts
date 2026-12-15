@@ -7,6 +7,14 @@ export interface Env {
   DB: D1Database;
   KV: KVNamespace;
   ASSETS: Fetcher;
+  /** Brevo API key, a Worker secret. Without it emails are skipped. */
+  BREVO_API_KEY?: string;
+  /** Brevo sender id (the active "Half million" sender). */
+  BREVO_SENDER_ID: string;
+  /** Set to "1" to have Brevo accept but not deliver emails (testing). */
+  BREVO_SANDBOX?: string;
+  /** Public address of the app, used in email links. */
+  APP_URL: string;
 }
 
 export interface UserRow {
@@ -20,6 +28,9 @@ export interface UserRow {
   must_change_password: number;
   last_login_at: string | null;
   created_at: string;
+  notify_weekly: number;
+  notify_low_stock: number;
+  notify_orders: number;
 }
 
 export type AppEnv = { Bindings: Env; Variables: { user: UserRow; deptId: number } };
@@ -43,6 +54,7 @@ export function publicUser(u: UserRow) {
     must_change_password: !!u.must_change_password,
     last_login_at: u.last_login_at,
     created_at: u.created_at,
+    notify: { weekly: !!u.notify_weekly, low_stock: !!u.notify_low_stock, orders: !!u.notify_orders },
   };
 }
 

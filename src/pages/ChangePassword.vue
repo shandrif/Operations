@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { api } from '@/api';
-import { logout, refresh } from '@/auth';
+import { auth, logout, refresh } from '@/auth';
 import ErrorBox from '@/components/ErrorBox.vue';
 import AuthBackdrop from '@/components/AuthBackdrop.vue';
 import PageHeader from '@/components/PageHeader.vue';
@@ -13,6 +13,27 @@ const confirm = ref('');
 const error = ref<string | null>(null);
 const done = ref(false);
 const busy = ref(false);
+
+// Optional emails. Account emails (welcome, password reset) always go out.
+const NOTIFY = [
+  { key: 'weekly', label: 'Weekly roastery report', hint: 'Sunday morning, last week in numbers' },
+  { key: 'low_stock', label: 'Low stock alert', hint: 'When a stock count puts a group under 7 days on hand' },
+  { key: 'orders', label: 'Order arrival reminder', hint: 'The day before a green bean order is due' },
+] as const;
+const notifyError = ref<string | null>(null);
+const saving = ref<string | null>(null);
+async function setNotify(key: (typeof NOTIFY)[number]['key'], on: boolean) {
+  notifyError.value = null;
+  saving.value = key;
+  try {
+    await api('/auth/notify', { method: 'PATCH', body: { [key]: on } });
+    await refresh();
+  } catch (e) {
+    notifyError.value = (e as Error).message;
+  } finally {
+    saving.value = null;
+  }
+}
 
 async function submit() {
   error.value = null;
@@ -35,8 +56,27 @@ async function submit() {
 <template>
   <component :is="forced ? AuthBackdrop : 'div'">
     <div>
-      <PageHeader v-if="!forced" title="Change password" sub="Changing your password signs you out on other devices" />
+      <PageHeader v-if="!forced" title="Account" :sub="auth.user ? `${auth.user.name} · ${auth.user.email}` : undefined" />
+      <section v-if="!forced && auth.user" class="card mb-6 max-w-[440px] p-7">
+        <h2 class="text-[17px] font-semibold">Email notifications</h2>
+        <p class="mt-1 mb-4 text-sm text-ink-2">Roastery emails sent to {{ auth.user.email }}</p>
+        <ErrorBox :error="notifyError" />
+        <label v-for="n in NOTIFY" :key="n.key" class="flex cursor-pointer items-start gap-3 border-t border-line py-3 first-of-type:border-t-0">
+          <input
+            type="checkbox"
+            class="mt-0.5 h-4 w-4 shrink-0 accent-good"
+            :checked="auth.user.notify[n.key]"
+            :disabled="saving === n.key"
+            @change="setNotify(n.key, ($event.target as HTMLInputElement).checked)"
+          />
+          <span><span class="block text-sm font-medium">{{ n.label }}</span><span class="block text-[13px] text-ink-3">{{ n.hint }}</span></span>
+        </label>
+      </section>
       <form :class="forced ? '' : 'card max-w-[440px] p-7'" @submit.prevent="submit">
+        <template v-if="!forced">
+          <h2 class="text-[17px] font-semibold">Change password</h2>
+          <p class="mt-1 mb-5 text-sm text-ink-2">Changing your password signs you out on other devices</p>
+        </template>
         <template v-if="forced">
           <h1 class="text-2xl font-semibold">Set your password</h1>
           <p class="mt-1 mb-5 text-sm text-ink-2">Replace the temporary password from the admin before you continue</p>

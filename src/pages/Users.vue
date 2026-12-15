@@ -9,7 +9,7 @@ import Modal from '@/components/Modal.vue';
 
 const users = useLoad(() => api<{ users: User[] }>('/users'));
 const depts = useLoad(() => api<{ departments: Department[] }>('/departments'));
-const secret = ref<{ name: string; email: string; password: string } | null>(null);
+const secret = ref<{ name: string; email: string; password: string; emailed: boolean } | null>(null);
 const error = ref<string | null>(null);
 
 const editing = ref<User | 'new' | null>(null);
@@ -32,10 +32,10 @@ async function save() {
   try {
     const u = editing.value;
     if (u === 'new') {
-      const r = await api<{ user: User; temporary_password: string }>('/users', {
+      const r = await api<{ user: User; temporary_password: string; emailed: boolean }>('/users', {
         body: { ...form.value, department_id: form.value.role === 'manager' ? Number(form.value.department_id) : null },
       });
-      secret.value = { name: r.user.name, email: r.user.email, password: r.temporary_password };
+      secret.value = { name: r.user.name, email: r.user.email, password: r.temporary_password, emailed: r.emailed };
     } else {
       await api(`/users/${u!.id}`, {
         method: 'PATCH',
@@ -56,8 +56,8 @@ async function reset(u: User) {
   if (!confirm(`Reset the password for ${u.name}? Their current password stops working.`)) return;
   error.value = null;
   try {
-    const r = await api<{ temporary_password: string }>(`/users/${u.id}/reset-password`, { method: 'POST' });
-    secret.value = { name: u.name, email: u.email, password: r.temporary_password };
+    const r = await api<{ temporary_password: string; emailed: boolean }>(`/users/${u.id}/reset-password`, { method: 'POST' });
+    secret.value = { name: u.name, email: u.email, password: r.temporary_password, emailed: r.emailed };
   } catch (e) {
     error.value = (e as Error).message;
   }
@@ -84,7 +84,10 @@ async function toggle(u: User) {
   <div v-if="secret" class="notice flex flex-wrap items-center gap-x-3 gap-y-2">
     <span>Temporary password for <strong class="font-medium">{{ secret.name }}</strong> ({{ secret.email }})</span>
     <code class="rounded-md bg-white px-2 py-0.5 font-mono text-[15px] text-ink select-all">{{ secret.password }}</code>
-    <span class="w-full text-[13px]">Share it with them privately. They set their own password when they sign in. It is not shown again.</span>
+    <span class="w-full text-[13px]">
+      {{ secret.emailed ? `Emailed to ${secret.email} with the sign-in link.` : 'The email did not go out, so share it with them privately.' }}
+      They set their own password when they sign in. It is not shown again.
+    </span>
     <button class="btn btn-quiet btn-sm" @click="secret = null">Done</button>
   </div>
 

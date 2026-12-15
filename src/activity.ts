@@ -10,6 +10,7 @@ const ACTIONS: Record<string, string> = {
   delete: 'Deleted',
   remove: 'Removed',
   restore: 'Put back',
+  email: 'Emailed',
 };
 
 const details = (e: AuditEntry): Record<string, any> | null => {
@@ -25,6 +26,8 @@ export function describe(e: AuditEntry) {
   const d = details(e);
   if (e.action === 'login' || e.action === 'change_password') return a;
   if (e.action === 'reset_password') return d?.name ? `Reset the password for ${d.name}` : 'Reset a password';
+  if (e.action === 'email') return `Emailed "${d?.subject ?? 'an email'}" to ${(d?.to ?? []).join(', ') || 'nobody'}`;
+  if (e.entity === 'email settings') return 'Changed email notifications';
   if (e.entity === 'production' && d?.date) return `${a} production for ${d.date}`;
   if (e.entity === 'stock' && d?.date) return `${a} stock on hand for ${d.date}`;
   if (e.entity === 'week' && d?.week_start) return `${a} the weekly report for the week of ${d.week_start}`;

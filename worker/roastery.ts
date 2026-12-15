@@ -1,6 +1,7 @@
 import { Hono, type Next } from 'hono';
 import { addDays, monthDays, weekStart } from './roastery-calc';
 import { audit, body, fail, requireAuth, str, type AppEnv, type Ctx } from './lib';
+import { checkLowStock } from './notify';
 
 
 const r = new Hono<AppEnv>();
@@ -172,6 +173,8 @@ r.put('/stock', async (c) => {
     throw e;
   }
   await log(c, 'update', 'stock', null, { date: d, items: stmts.length });
+  // Low-stock emails go out after the response, so saving the count stays fast.
+  c.executionCtx.waitUntil(checkLowStock(c.env, d, user.id).catch((e) => console.error('low stock check failed', e)));
   return c.json({ ok: true });
 });
 

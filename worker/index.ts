@@ -23,9 +23,12 @@ import {
   requireAuth,
   str,
   type AppEnv,
+  type Env,
   type UserRow,
 } from './lib';
 import roastery from './roastery';
+import { daily, logEmail, sendMail } from './notify';
+import { resetEmail, welcomeEmail } from './emails';
 
 export type { Env } from './lib';
 
@@ -104,6 +107,25 @@ app.post('/auth/password', requireAuth, async (c) => {
   setCookie(c, SESSION_COOKIE, await createSession(c.env.KV, u.id, hash), cookieOptions);
   await audit(c, 'change_password', 'user', u.id, u.department_id);
   return c.json({ ok: true });
+});
+
+// Which optional emails this user gets.
+app.patch('/auth/notify', requireAuth, async (c) => {
+  const u = c.get('user');
+  const b = await body<Record<string, unknown>>(c);
+  const pick = (v: unknown, cur: number) => (typeof v === 'boolean' ? (v ? 1 : 0) : cur);
+  const next = {
+    weekly: pick(b.weekly, u.notify_weekly),
+    low_stock: pick(b.low_stock, u.notify_low_stock),
+    orders: pick(b.orders, u.notify_orders),
+  };
+  const r = await c.env.DB.prepare(
+    "UPDATE users SET notify_weekly = ?, notify_low_stock = ?, notify_orders = ?, updated_at = datetime('now') WHERE id = ? RETURNING *",
+  )
+    .bind(next.weekly, next.low_stock, next.orders, u.id)
+    .first<UserRow>();
+  await audit(c, 'update', 'email settings', u.id, u.department_id, { weekly: !!next.weekly, low_stock: !!next.low_stock, orders: !!next.orders });
+  return c.json({ user: publicUser(r!) });
 });
 
 // Everything below needs a signed-in user.
@@ -209,7 +231,11 @@ app.post('/users', async (c) => {
       .bind(email, name, await hashPassword(password), role, departmentId)
       .first<UserRow>();
     await audit(c, 'create', 'user', r!.id, departmentId, { name, email, role });
-    return c.json({ user: publicUser(r!), temporary_password: password }, 201);
+    const dept = departmentId
+      ? await c.env.DB.prepare('SELECT name FROM departments WHERE id = ?').bind(departmentId).first<{ name: string }>()
+      : null;
+    const emailed = await emailAccount(c.env, c.get('user').id, departmentId, { name, email }, welcomeEmail({ name, email, password, url: c.env.APP_URL, department: dept?.name ?? null }), 'welcome');
+    return c.json({ user: publicUser(r!), temporary_password: password, emailed }, 201);
   } catch (e) {
     if (String(e).includes('users_one_manager_per_dept') || String(e).includes('users.department_id'))
       fail(409, 'This department already has an active manager. Deactivate them first.');
@@ -261,8 +287,18 @@ app.post('/users/:id/reset-password', async (c) => {
     .bind(await hashPassword(password), id)
     .run();
   await audit(c, 'reset_password', 'user', id, u.department_id, { name: u.name, email: u.email });
-  return c.json({ temporary_password: password });
+  const emailed = u.active
+    ? await emailAccount(c.env, c.get('user').id, u.department_id, u, resetEmail({ name: u.name, email: u.email, password, url: c.env.APP_URL }), 'password reset')
+    : false;
+  return c.json({ temporary_password: password, emailed });
 });
+
+/** Email a user their sign-in details; the admin still sees the password in case it does not arrive. */
+async function emailAccount(env: Env, adminId: number, deptId: number | null, to: { name: string; email: string }, mail: ReturnType<typeof welcomeEmail>, kind: string) {
+  const ok = await sendMail(env, { name: to.name, email: to.email }, mail);
+  if (ok) await logEmail(env, deptId, adminId, kind, [to], mail.subject);
+  return ok;
+}
 
 // ---------- audit log ----------
 
@@ -313,4 +349,9 @@ app.onError((err, c) => {
   return c.json({ error: 'Something went wrong. Please try again.' }, 500);
 });
 
-export default app;
+export default {
+  fetch: app.fetch,
+  async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext) {
+    ctx.waitUntil(daily(env, new Date(event.scheduledTime)));
+  },
+} satisfies ExportedHandler<Env>;
