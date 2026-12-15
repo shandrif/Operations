@@ -167,7 +167,7 @@ export async function roasteryWeekSheets(sunday: string): Promise<ExportSheet[]>
   const before = new Map(r.stock.before.map((l) => [l.item_id, l]));
   const atEnd = new Map(r.stock.at_end.map((l) => [l.item_id, l]));
   const countedThisWeek = new Set(r.stock.counts.map((l) => l.item_id));
-  interface StockRow { kind: string; group: string; item: string; unit: string; start: number | null; end: number | null; counted: string; doh: number | null }
+  interface StockRow { kind: string; group: string; item: string; unit: string; start: number | null; end: number | null; change: number | null; counted: string; doh: number | null }
   const kind = (g: { kind: string }) => (g.kind === 'green' ? 'Green' : 'Roasted');
   const stockRows: StockRow[] = [];
   for (const g of r.stock.groups) {
@@ -175,14 +175,18 @@ export async function roasteryWeekSheets(sunday: string): Promise<ExportSheet[]>
     // A total stays blank, not 0, when nothing in the group was counted by then.
     let start: number | null = null;
     let end: number | null = null;
+    // Change only where an item has both counts, so a first count is never read as stock gained.
+    let change: number | null = null;
     for (const i of rows) {
       const a = before.get(i.id)?.quantity ?? null;
       const b = atEnd.get(i.id);
       if (a != null) start = (start ?? 0) + a;
       if (b) end = (end ?? 0) + b.quantity;
-      stockRows.push({ kind: kind(g), group: g.name, item: i.name, unit: g.unit, start: a, end: b?.quantity ?? null, counted: b?.date ?? '', doh: b ? daysOnHand(b.quantity, g.monthly_target) : null });
+      const c = a != null && b ? b.quantity - a : null;
+      if (c != null) change = (change ?? 0) + c;
+      stockRows.push({ kind: kind(g), group: g.name, item: i.name, unit: g.unit, start: a, end: b?.quantity ?? null, change: c, counted: b?.date ?? '', doh: b ? daysOnHand(b.quantity, g.monthly_target) : null });
     }
-    stockRows.push({ kind: kind(g), group: g.name, item: `Total ${g.name}`, unit: g.unit, start, end, counted: '', doh: end == null ? null : daysOnHand(end, g.monthly_target) });
+    stockRows.push({ kind: kind(g), group: g.name, item: `Total ${g.name}`, unit: g.unit, start, end, change, counted: '', doh: end == null ? null : daysOnHand(end, g.monthly_target) });
   }
   const countRows = r.stock.counts.map((l) => {
     const i = items.get(l.item_id);
@@ -237,7 +241,7 @@ export async function roasteryWeekSheets(sunday: string): Promise<ExportSheet[]>
         { header: 'Item', value: (x) => x.item, width: 36 },
         { header: 'Start of week', value: (x) => x.start, format: '#,##0', width: 14 },
         { header: 'End of week', value: (x) => x.end, format: '#,##0', width: 14 },
-        { header: 'Change', value: (x) => (x.start == null && x.end == null ? null : (x.end ?? 0) - (x.start ?? 0)), format: '+#,##0;-#,##0;0', width: 12 },
+        { header: 'Change', value: (x) => x.change, format: '+#,##0;-#,##0;0', width: 12 },
         { header: 'Unit', value: (x) => x.unit, width: 7 },
         { header: 'Days on hand at end', value: (x) => round(x.doh, 1), format: '0.0', width: 18 },
         { header: 'Last counted', value: (x) => (x.counted ? asDate(x.counted) : null), format: 'dd-mmm-yyyy', width: 14 },
