@@ -22,7 +22,8 @@ const NOTIFY = [
 ] as const;
 const notifyError = ref<string | null>(null);
 const saving = ref<string | null>(null);
-async function setNotify(key: (typeof NOTIFY)[number]['key'], on: boolean) {
+async function setNotify(key: (typeof NOTIFY)[number]['key'], box: HTMLInputElement) {
+  const on = box.checked;
   notifyError.value = null;
   saving.value = key;
   try {
@@ -30,6 +31,7 @@ async function setNotify(key: (typeof NOTIFY)[number]['key'], on: boolean) {
     await refresh();
   } catch (e) {
     notifyError.value = (e as Error).message;
+    box.checked = !on; // show what is actually saved
   } finally {
     saving.value = null;
   }
@@ -67,7 +69,7 @@ async function submit() {
             class="mt-0.5 h-4 w-4 shrink-0 accent-good"
             :checked="auth.user.notify[n.key]"
             :disabled="saving === n.key"
-            @change="setNotify(n.key, ($event.target as HTMLInputElement).checked)"
+            @change="setNotify(n.key, $event.target as HTMLInputElement)"
           />
           <span><span class="block text-sm font-medium">{{ n.label }}</span><span class="block text-[13px] text-ink-3">{{ n.hint }}</span></span>
         </label>

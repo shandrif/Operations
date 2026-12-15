@@ -63,7 +63,10 @@ export async function logEmail(env: Env, departmentId: number | null, userId: nu
     .run();
 }
 
-/** Send one email to everyone who can see the department and has this email turned on. */
+/**
+ * Send one email to everyone who can see the department and has this email turned on.
+ * Returns false only when someone should have got it and nobody did, so the caller can retry later.
+ */
 async function sendToSubscribers(env: Env, deptId: number, kind: Kind, mail: Mail, userId: number | null = null) {
   const { results } = await env.DB.prepare(
     `SELECT email, name FROM users WHERE active = 1 AND ${kind} = 1 AND (role = 'admin' OR department_id = ?)`,
@@ -73,6 +76,7 @@ async function sendToSubscribers(env: Env, deptId: number, kind: Kind, mail: Mai
   const sent: To[] = [];
   for (const to of results) if (await sendMail(env, to, mail)) sent.push(to);
   await logEmail(env, deptId, userId, kind.replace('notify_', ''), sent, mail.subject);
+  return sent.length > 0 || results.length === 0;
 }
 
 const roasteryId = async (env: Env) =>
@@ -100,23 +104,30 @@ export async function checkLowStock(env: Env, countDate: string, userId: number)
   if (!env.BREVO_API_KEY) return;
   const deptId = await roasteryId(env);
   if (!deptId) return;
+  // Levels come from each item's latest count, so only the latest count date speaks for them.
+  const latest = await env.DB.prepare('SELECT MAX(date) AS d FROM roastery_stock_levels').first<{ d: string | null }>();
+  if (latest?.d && countDate < latest.d) return;
   const groups = await groupLevels(env);
   const { results } = await env.DB.prepare("SELECT key FROM email_state WHERE key LIKE 'low:%'").all<{ key: string }>();
   const alerted = new Set(results.map((r) => Number(r.key.slice(4))));
   const { newlyLow, recovered } = lowStockChange(groups, alerted, LOW_DAYS);
-  const stmts = [
-    ...newlyLow.map((id) => env.DB.prepare('INSERT OR IGNORE INTO email_state (key) VALUES (?)').bind(`low:${id}`)),
-    ...recovered.map((id) => env.DB.prepare('DELETE FROM email_state WHERE key = ?').bind(`low:${id}`)),
-  ];
-  if (stmts.length) await env.DB.batch(stmts);
-  if (!newlyLow.length) return;
-  const low: LowGroup[] = groups.filter((g) => newlyLow.includes(g.id)).map((g) => ({ ...g, doh: g.doh! }));
-  await sendToSubscribers(env, deptId, 'notify_low_stock', lowStockEmail({ date: countDate, url: env.APP_URL, groups: low }), userId);
+  if (recovered.length) await env.DB.batch(recovered.map((id) => env.DB.prepare('DELETE FROM email_state WHERE key = ?').bind(`low:${id}`)));
+  // Claim each group; a save that runs at the same moment gets nothing, so the alert goes out once.
+  const mine: number[] = [];
+  for (const id of newlyLow) if (await claim(env, `low:${id}`)) mine.push(id);
+  if (!mine.length) return;
+  const low: LowGroup[] = groups.filter((g) => mine.includes(g.id)).map((g) => ({ ...g, doh: g.doh! }));
+  const ok = await sendToSubscribers(env, deptId, 'notify_low_stock', lowStockEmail({ date: countDate, url: env.APP_URL, groups: low }), userId);
+  if (!ok) await release(env, mine.map((id) => `low:${id}`));
 }
 
 /** Claim a key in email_state; false if it was already there (already sent). */
 const claim = async (env: Env, key: string) =>
   ((await env.DB.prepare('INSERT OR IGNORE INTO email_state (key) VALUES (?)').bind(key).run()).meta.changes ?? 0) > 0;
+/** Give keys back when the email did not go out, so the next run tries again. */
+const release = async (env: Env, keys: string[]) => {
+  if (keys.length) await env.DB.batch(keys.map((k) => env.DB.prepare('DELETE FROM email_state WHERE key = ?').bind(k)));
+};
 
 /** Day before an order's ETA: one reminder per order per date. */
 export async function orderReminders(env: Env, today: string) {
@@ -132,7 +143,14 @@ export async function orderReminders(env: Env, today: string) {
     .all<DueOrder & { id: number }>();
   const due: DueOrder[] = [];
   for (const o of results) if (await claim(env, `eta:${o.id}:${eta}`)) due.push(o);
-  if (due.length) await sendToSubscribers(env, deptId, 'notify_orders', orderReminderEmail({ eta, url: env.APP_URL, orders: due }));
+  if (!due.length) return;
+  const keys = (due as (DueOrder & { id: number })[]).map((o) => `eta:${o.id}:${eta}`);
+  try {
+    if (!(await sendToSubscribers(env, deptId, 'notify_orders', orderReminderEmail({ eta, url: env.APP_URL, orders: due })))) await release(env, keys);
+  } catch (e) {
+    await release(env, keys);
+    throw e;
+  }
 }
 
 /** On Sunday: the report for the week that ended yesterday (Sunday to Saturday). */
@@ -141,7 +159,17 @@ export async function weeklyReport(env: Env, today: string) {
   if (!deptId || weekStart(today) !== today) return;
   const sunday = addDays(today, -7);
   const end = addDays(sunday, 6);
-  if (!(await claim(env, `weekly:${sunday}`))) return;
+  const key = `weekly:${sunday}`;
+  if (!(await claim(env, key))) return;
+  try {
+    if (!(await sendWeekly(env, deptId, today, sunday, end))) await release(env, [key]);
+  } catch (e) {
+    await release(env, [key]);
+    throw e;
+  }
+}
+
+async function sendWeekly(env: Env, deptId: number, today: string, sunday: string, end: string) {
   const db = env.DB;
   const [out, typed, days, orders] = await db.batch([
     db.prepare(
@@ -170,13 +198,19 @@ export async function weeklyReport(env: Env, today: string) {
     low,
     orders: orders.results as { description: string; eta: string }[],
   });
-  await sendToSubscribers(env, deptId, 'notify_weekly', mail);
+  return sendToSubscribers(env, deptId, 'notify_weekly', mail);
 }
 
 /** Runs every morning at 07:00 Riyadh time. */
 export async function daily(env: Env, now: Date) {
   if (!env.BREVO_API_KEY) return console.log('daily emails skipped, no BREVO_API_KEY');
   const today = riyadhDate(now);
-  await orderReminders(env, today);
-  await weeklyReport(env, today);
+  // Each job on its own, so a failure in one does not stop the other.
+  for (const job of [orderReminders, weeklyReport]) {
+    try {
+      await job(env, today);
+    } catch (e) {
+      console.error(`daily ${job.name} failed`, e);
+    }
+  }
 }
