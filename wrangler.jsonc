@@ -21,7 +21,9 @@
     }
   ],
   "kv_namespaces": [{ "binding": "KV", "id": "ecce7dfec0fb42c5b6c306ad14a76a4c" }],
-  // BREVO_API_KEY is a secret: npx wrangler secret put BREVO_API_KEY
+  // BREVO_API_KEY is set in the Cloudflare dashboard (Variables and Secrets), not here.
+  // keep_vars stops deploys from removing variables added in the dashboard.
+  "keep_vars": true,
   "vars": { "APP_URL": "https://ops.hmreport.com", "BREVO_SENDER_ID": "1" },
   // Every day at 04:00 UTC = 07:00 Riyadh: order reminders, and on Sundays the weekly report.
   "triggers": { "crons": ["0 4 * * *"] }
