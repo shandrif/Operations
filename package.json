@@ -1,0 +1,41 @@
+{
+  "name": "hm-ops",
+  "version": "1.0.0",
+  "scripts": {
+    "dev": "vite build && wrangler dev",
+    "dev:ui": "vite",
+    "build": "vite build",
+    "typecheck": "tsc",
+    "db:migrate:local": "wrangler d1 migrations apply hm-ops-db --local",
+    "db:migrate": "wrangler d1 migrations apply hm-ops-db --remote",
+    "deploy": "vite build && wrangler deploy",
+    "create-admin": "node scripts/create-admin.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shandrif/Operations.git"
+  },
+  "bugs": {
+    "url": "https://github.com/shandrif/Operations/issues"
+  },
+  "homepage": "https://github.com/shandrif/Operations#readme",
+  "dependencies": {
+    "exceljs": "^4.4.0",
+    "hono": "^5.0.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261214.1",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.3",
+    "wrangler": "^4.173.1"
+  },
+  "private": true,
+  "type": "module"
+}

@@ -66,14 +66,13 @@ Cloudflare Worker  ── auth, roles, API, Excel export
 
 | Role | Can do |
 |---|---|
-| **Admin** | Sees every department and all data, manages users and departments, exports everything |
-| **Department manager** | Full access to their own department, including user management for it |
-| **Department user** | Enters and edits data in their own department, has their own dashboard and export |
-| **Viewer** (optional) | Read-only access to a department |
+| **Admin** | Sees every department and all data, manages departments and users, exports everything |
+| **Department manager** | One account per department; does that department's work, with its own dashboard and export |
 
-The API enforces these rules on every request, not only the UI. Login is by
-email and password (hashed with PBKDF2), with sessions in KV. If you prefer
-login through Microsoft 365 or Cloudflare Access, we can add that instead.
+The API enforces these rules on every request, not only the UI. Login is built
+into the app: email and password (hashed with PBKDF2), sessions in KV, a
+temporary password that must be changed at first sign-in, and a lock-out after
+10 failed attempts in 15 minutes.
 
 ## 3. How each department gets added (repeatable process)
 
@@ -131,14 +130,23 @@ Zone DNS **Edit** and Workers Routes **Edit**.
 The new app will use its own resources (`hm-ops` Worker, `hm-ops-db` D1,
 `hm-ops-kv` KV) and will not touch the existing tools.
 
-## 7. Open questions
+## 7. Decisions
 
-1. Which department comes first? Please send its Excel file(s).
-2. App address: `hm-ops.shandriff.workers.dev` to start, or a custom domain
-   such as `ops.hmreport.com`?
-3. Language: English only, or English and Arabic (right-to-left)?
-4. Login: email and password, or Microsoft 365 sign-in?
-5. Roughly how many users per department, and do they use phones or tablets
-   on the floor (for example in the roastery or on maintenance rounds)?
-6. Do departments need to see each other's data (for example Maintenance
-   seeing Roastery equipment logs), or is each strictly separate?
+| Topic | Decision |
+|---|---|
+| First department | Roastery |
+| Brand | HM presentation style: beige `F5EDE3`, ink `1D1B17`, tan `D4B38B`, teal `84C6B2`, Frutiger LT Arabic |
+| Address | `ops.hmreport.com` |
+| Language | English |
+| Login | Built into the app (email and password) |
+| Devices | Mainly laptop or PC, also phone, so the layout is responsive |
+| Accounts | Admin, plus one manager account per department |
+
+## 8. Status
+
+- ✅ **Phase 0 (Foundation) is live at https://ops.hmreport.com**: login, admin
+  overview, department and user management, activity log, HM-branded Excel
+  exports, and the Roastery placeholder.
+- ⏳ **Phase 1 (Roastery)** is waiting for the Roastery Excel files.
+- R2 (attachments) is still not enabled. It is needed only once a department
+  stores photos or files.
