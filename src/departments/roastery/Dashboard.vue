@@ -6,6 +6,7 @@ import { useLoad } from '@/load';
 import { fmt, fmtDate, fmtDay, todayLocal, weekLabel } from '@/format';
 import { BlurReveal } from '@/components/ui/blur-reveal';
 import StatCard from '@/components/StatCard.vue';
+import Gauge from '@/components/Gauge.vue';
 import LineChart from '@/components/LineChart.vue';
 import ErrorBox from '@/components/ErrorBox.vue';
 import { LOW_DAYS, STATUS_LABEL, daysOnHand, latestLevels, shortName, tons, type Order, type Stock, type Summary } from './types';
@@ -76,7 +77,7 @@ const openOrders = computed(() => (o.data.value?.orders ?? []).filter((x) => x.s
       <section class="card card-pad min-w-0">
         <div class="mb-4 flex items-baseline justify-between gap-4">
           <h2 class="text-[17px] font-semibold">Weekly output</h2>
-          <RouterLink to="/d/roastery/weekly" class="text-[13px] text-tan-ink hover:text-ink">Weekly report</RouterLink>
+          <RouterLink to="/d/roastery/weekly" class="text-[13px] text-good hover:text-ink">Weekly report</RouterLink>
         </div>
         <LineChart :labels="chart.labels" :main="chart.main" :compare="chart.compare" main-label="Output from daily production" compare-label="Weekly tons, as reported" unit="t" :height="300" />
       </section>
@@ -84,7 +85,7 @@ const openOrders = computed(() => (o.data.value?.orders ?? []).filter((x) => x.s
       <section class="card card-pad min-w-0">
         <div class="mb-4 flex items-baseline justify-between gap-4">
           <h2 class="text-[17px] font-semibold">This month by product</h2>
-          <RouterLink to="/d/roastery/production" class="text-[13px] text-tan-ink hover:text-ink">Production</RouterLink>
+          <RouterLink to="/d/roastery/production" class="text-[13px] text-good hover:text-ink">Production</RouterLink>
         </div>
         <p v-if="!productRows.length" class="text-ink-3">Nothing entered this month yet</p>
         <ul class="flex flex-col gap-3">
@@ -103,25 +104,23 @@ const openOrders = computed(() => (o.data.value?.orders ?? []).filter((x) => x.s
       <section class="card card-pad min-w-0">
         <div class="mb-3 flex items-baseline justify-between gap-4">
           <h2 class="text-[17px] font-semibold">Days on hand</h2>
-          <RouterLink to="/d/roastery/stock" class="text-[13px] text-tan-ink hover:text-ink">Stock on hand</RouterLink>
+          <RouterLink to="/d/roastery/stock" class="text-[13px] text-good hover:text-ink">Stock on hand</RouterLink>
         </div>
-        <table class="table">
-          <tbody>
-            <tr v-for="g in groups.slice(0, 8)" :key="g.id">
-              <td class="pl-0">{{ g.name }} <span class="text-[13px] text-ink-3">{{ g.kind === 'green' ? 'green' : 'roasted' }}</span></td>
-              <td class="w-1/3">
-                <div class="h-1 rounded-full bg-raised"><div class="h-1 rounded-full" :class="g.doh! < LOW_DAYS ? 'bg-bad' : 'bg-good'" :style="{ width: `${Math.min(100, (g.doh! / 60) * 100)}%` }" /></div>
-              </td>
-              <td class="num whitespace-nowrap pr-0" :class="g.doh! < LOW_DAYS ? 'font-medium text-bad' : ''">{{ fmt(g.doh, 1) }} days</td>
-            </tr>
-          </tbody>
-        </table>
+        <p class="mb-5 text-[13px] text-ink-3">Lowest first, a full ring is a month of target</p>
+        <p v-if="!groups.length" class="text-ink-3">No stock counted yet</p>
+        <ul class="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3">
+          <li v-for="g in groups.slice(0, 6)" :key="g.id" class="flex flex-col items-center text-center">
+            <Gauge :days="g.doh" :low="LOW_DAYS" />
+            <p class="mt-3 text-sm font-medium">{{ g.name }}</p>
+            <p class="text-[13px] text-ink-3">{{ g.kind === 'green' ? 'Green' : 'Roasted' }}</p>
+          </li>
+        </ul>
       </section>
 
       <section class="card card-pad min-w-0">
         <div class="mb-3 flex items-baseline justify-between gap-4">
           <h2 class="text-[17px] font-semibold">Green bean orders</h2>
-          <RouterLink to="/d/roastery/orders" class="text-[13px] text-tan-ink hover:text-ink">All orders</RouterLink>
+          <RouterLink to="/d/roastery/orders" class="text-[13px] text-good hover:text-ink">All orders</RouterLink>
         </div>
         <p v-if="!openOrders.length" class="text-ink-3">No open orders</p>
         <table v-else class="table">

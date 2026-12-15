@@ -2,15 +2,16 @@
 @import "tw-animate-css";
 @import "@fontsource-variable/figtree";
 
-/* HM brand on a 4px grid. Beige page, ink chrome, tan used sparingly as the accent.
+/* HM brand on a 4px grid. Design G: deep-teal sidebar, white cards on a warm off-white page,
+   ink for the active tab and primary buttons, tan kept for small accents.
    Frutiger LT Arabic (HM's typeface) is used where installed; Figtree is the web fallback. */
 @theme {
   --font-sans: "Frutiger LT Arabic", "Figtree Variable", ui-sans-serif, system-ui, sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
-  --color-page: #f5ede3;
-  --color-card: #fffcf8;
-  --color-raised: #f0e7db;
+  --color-page: #f4f1ea;
+  --color-card: #ffffff;
+  --color-raised: #efeae2;
   --color-ink: #1d1b17;
   --color-ink-2: #5e554a;
   --color-ink-3: #6f665a;
@@ -19,17 +20,17 @@
   --color-tan: #d4b38b;
   --color-tan-ink: #84633c;
   --color-teal: #84c6b2;
-  --color-good: #2b8a74;
+  --color-good: #237563; /* HM deep teal, a step darker so small text on white and white on it reach 4.5:1 */
   --color-bad: #b0473c;
   --color-bad-soft: #f6e3e0;
   --color-good-soft: #e1f0ea;
-  --color-side: #1d1b17;
-  --color-side-2: #2a2722;
-  --color-side-text: #d9cfc1;
-  --color-side-muted: #9a9083;
+  --color-side: #237563;
+  --color-side-2: rgb(255 255 255 / 0.16);
+  --color-side-text: #e6f3ee;
+  --color-side-muted: #d9eee7;
 
   --radius-control: 8px;
-  --radius-card: 14px;
+  --radius-card: 18px;
   --ease-hm: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -42,14 +43,14 @@ body {
 
 /* ---------- building blocks ---------- */
 @layer components {
-  .card { @apply bg-card border border-line rounded-[14px]; }
+  .card { @apply bg-card border border-line rounded-[18px] shadow-[0_1px_3px_rgb(29_27_23/0.05)]; }
   .card-pad { @apply p-5; }
 
   .btn {
     @apply inline-flex h-9 items-center justify-center gap-2 rounded-lg px-4 text-sm font-medium whitespace-nowrap
       bg-ink text-card transition-[background-color,color,transform] duration-150 ease-hm
       hover:bg-[#35312b] active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none
-      focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tan-ink;
+      focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-good;
   }
   .btn-accent { @apply bg-tan text-ink hover:bg-[#c9a77d]; }
   .btn-quiet { @apply bg-card text-ink border border-line-strong hover:bg-raised; }

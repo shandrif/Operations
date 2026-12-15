@@ -108,7 +108,7 @@ const formProducts = computed(() => (products.data.value?.products ?? []).filter
             v-for="d in days"
             :key="d"
             class="num cursor-pointer px-2 hover:text-ink"
-            :class="[dayOff.has(d) ? 'bg-raised' : '', d === today ? 'text-tan-ink' : '']"
+            :class="[dayOff.has(d) ? 'bg-raised' : '', d === today ? 'text-good' : '']"
             :title="`Enter ${fmtDate(d)}`"
             @click="openDay(d)"
           >

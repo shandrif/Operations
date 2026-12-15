@@ -4,6 +4,7 @@ import { Pencil, Plus, Trash2 } from 'lucide-vue-next';
 import { api } from '@/api';
 import { useLoad } from '@/load';
 import { fmt, fmtDate, todayLocal } from '@/format';
+import Gauge from '@/components/Gauge.vue';
 import ErrorBox from '@/components/ErrorBox.vue';
 import Modal from '@/components/Modal.vue';
 import { LOW_DAYS, daysOnHand, latestLevels, type Stock, type StockGroup, type StockItem } from './types';
@@ -149,14 +150,17 @@ const groupName = (id: number) => data.value?.groups.find((g) => g.id === id)?.n
             <h3 class="font-semibold">{{ g.name }}</h3>
             <p class="text-[13px] text-ink-3">
               Target {{ g.monthly_target ? `${fmt(g.monthly_target)} ${g.unit} a month` : 'not set' }}
-              <button class="ml-1 text-tan-ink hover:text-ink" @click="openGroup(g)">Change</button>
+              <button class="ml-1 text-good hover:text-ink" @click="openGroup(g)">Change</button>
             </p>
           </div>
+          <div class="flex items-center gap-3">
           <div class="text-right">
-            <p class="font-medium tabular-nums">{{ fmt(g.qty) }} <span class="text-[13px] text-ink-3">{{ g.unit }}</span></p>
-            <p class="text-[13px] tabular-nums" :class="g.doh != null && g.doh < LOW_DAYS ? 'font-medium text-bad' : 'text-ink-2'">
+            <p class="whitespace-nowrap font-medium tabular-nums">{{ fmt(g.qty) }} <span class="text-[13px] text-ink-3">{{ g.unit }}</span></p>
+            <p class="whitespace-nowrap text-[13px] tabular-nums" :class="g.doh != null && g.doh < LOW_DAYS ? 'font-medium text-bad' : 'text-ink-2'">
               {{ g.doh == null ? 'No target' : `${fmt(g.doh, 1)} days` }}
             </p>
+          </div>
+          <Gauge v-if="g.doh != null" :days="g.doh" :low="LOW_DAYS" size="sm" class="hidden sm:block" aria-hidden="true" />
           </div>
         </div>
         <table class="table">
@@ -179,10 +183,10 @@ const groupName = (id: number) => data.value?.groups.find((g) => g.id === id)?.n
                 {{ !i.active || i.doh == null ? '' : `${fmt(i.doh, 1)} d` }}
               </td>
               <td class="w-12 pl-0 text-right">
-                <button v-if="!i.active" class="text-[13px] whitespace-nowrap text-tan-ink hover:text-ink" :disabled="busy" @click="setActive(i.id, true)">Put back</button>
+                <button v-if="!i.active" class="text-[13px] whitespace-nowrap text-good hover:text-ink" :disabled="busy" @click="setActive(i.id, true)">Put back</button>
                 <button
                   v-else
-                  class="inline-flex h-8 w-8 items-center justify-center rounded-md text-ink-3 transition-colors hover:bg-raised hover:text-bad focus-visible:outline-2 focus-visible:outline-tan"
+                  class="inline-flex h-8 w-8 items-center justify-center rounded-md text-ink-3 transition-colors hover:bg-raised hover:text-bad focus-visible:outline-2 focus-visible:outline-good"
                   :aria-label="`Remove ${i.name}`"
                   :title="`Remove ${i.name}`"
                   @click="formError = null; removing = { id: i.id, name: i.name, group: g.name, qty: i.qty, unit: g.unit }"

@@ -56,9 +56,9 @@ const every = computed(() => Math.ceil(props.labels.length / 7));
 <template>
   <div>
     <div class="mb-3 flex flex-wrap items-center gap-4 text-[13px] text-ink-2">
-      <span class="flex items-center gap-2"><span class="h-0.5 w-4 rounded-full bg-tan-ink" />{{ mainLabel }}</span>
+      <span class="flex items-center gap-2"><span class="h-0.5 w-4 rounded-full bg-good" />{{ mainLabel }}</span>
       <span v-if="compare" class="flex items-center gap-2"><span class="h-0 w-4 border-t border-dashed border-ink-3" />{{ compareLabel }}</span>
-      <span v-if="hover != null" class="ml-auto font-mono text-xs text-ink">
+      <span v-if="hover != null" class="ml-auto rounded-full bg-good-soft px-2.5 py-0.5 font-mono text-xs text-good">
         {{ labels[hover] }} · {{ fmt(main[hover]) }}<template v-if="compare"> · {{ fmt(compare[hover]) }}</template>
       </span>
     </div>
@@ -70,11 +70,19 @@ const every = computed(() => Math.ceil(props.labels.length / 7));
       <template v-for="(l, i) in labels" :key="l">
         <text v-if="i % every === 0 || i === labels.length - 1" :x="x(i)" :y="H - 8" text-anchor="middle" class="fill-ink-3 font-mono text-[11px]">{{ l }}</text>
       </template>
-      <path :d="area" class="fill-tan/15" />
+      <path :d="area" class="fill-good/10" />
       <path v-if="compare" :d="path(compare)" fill="none" stroke-dasharray="4 4" stroke-width="1.5" class="stroke-ink-3" />
-      <path :d="path(main)" fill="none" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" class="stroke-tan-ink" />
-      <circle v-if="main.length && main[main.length - 1] != null" :cx="x(main.length - 1)" :cy="y(main[main.length - 1]!)" r="4" class="fill-tan-ink" />
+      <path :d="path(main)" fill="none" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" pathLength="1" class="draw stroke-good" />
+      <circle v-if="main.length && main[main.length - 1] != null" :cx="x(main.length - 1)" :cy="y(main[main.length - 1]!)" r="4" class="fill-good" />
       <line v-if="hover != null" :x1="x(hover)" :x2="x(hover)" :y1="pad.t" :y2="H - pad.b" class="stroke-line-strong" />
+      <circle v-if="hover != null && main[hover] != null" :cx="x(hover)" :cy="y(main[hover]!)" r="4" class="fill-card stroke-good" stroke-width="2" />
     </svg>
   </div>
 </template>
+
+<style scoped>
+/* The line draws in once when the chart first appears */
+.draw { stroke-dasharray: 1; stroke-dashoffset: 1; animation: draw 1.1s var(--ease-hm) 0.15s forwards; }
+@keyframes draw { to { stroke-dashoffset: 0; } }
+@media (prefers-reduced-motion: reduce) { .draw { animation: none; stroke-dashoffset: 0; } }
+</style>

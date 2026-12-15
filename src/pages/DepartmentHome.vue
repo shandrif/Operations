@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, nextTick, reactive, ref, watch } from 'vue';
 import { RouterLink, useRoute } from 'vue-router';
 import { Download } from 'lucide-vue-next';
 import { api, type AuditEntry, type Department } from '@/api';
@@ -18,6 +18,16 @@ const slug = computed(() => String(route.params.slug));
 const section = computed(() => String(route.params.section ?? ''));
 const { data, error } = useLoad(() => api<{ department: Department }>(`/departments/${slug.value}`), [slug]);
 const mod = computed(() => (data.value ? modules[data.value.department.slug] : undefined));
+
+// The ink pill slides under the active tab
+const tabs = ref<HTMLElement | null>(null);
+const pill = reactive({ x: 0, w: 0 });
+watch([section, tabs], async () => {
+  await nextTick();
+  const on = tabs.value?.querySelector<HTMLElement>('[data-on]');
+  pill.x = on ? on.offsetLeft : 0;
+  pill.w = on ? on.offsetWidth : 0;
+});
 
 const showExport = ref(false);
 const month = ref(todayLocal().slice(0, 7));
@@ -42,6 +52,11 @@ async function doExport() {
 }
 </script>
 
+<style scoped>
+.tab-pill { transition: transform 300ms var(--ease-hm), width 300ms var(--ease-hm), opacity 150ms; }
+@media (prefers-reduced-motion: reduce) { .tab-pill { transition: none; } }
+</style>
+
 <template>
   <ErrorBox :error="error" />
   <template v-if="data">
@@ -49,16 +64,21 @@ async function doExport() {
       <button class="btn btn-quiet" @click="showExport = true"><Download :size="16" :stroke-width="1.5" />Export to Excel</button>
     </PageHeader>
 
-    <nav v-if="mod" class="-mx-4 mb-6 flex gap-1 overflow-x-auto border-b border-line px-4 md:mx-0 md:px-0">
+    <nav v-if="mod" ref="tabs" class="relative mb-6 flex w-fit max-w-full gap-1 overflow-x-auto rounded-full border border-line bg-card p-1">
+      <span
+        class="tab-pill absolute top-1 bottom-1 left-0 rounded-full bg-ink"
+        :style="{ transform: `translateX(${pill.x}px)`, width: `${pill.w}px`, opacity: pill.w ? 1 : 0 }"
+        aria-hidden="true"
+      />
       <RouterLink
         v-for="s in mod.sections"
         :key="s.key"
         :to="`/d/${slug}${s.key ? '/' + s.key : ''}`"
-        class="relative flex h-10 shrink-0 items-center px-3 text-sm transition-colors duration-150 ease-hm"
-        :class="section === s.key ? 'font-medium text-ink' : 'text-ink-2 hover:text-ink'"
+        :data-on="section === s.key || undefined"
+        class="relative z-10 flex h-8 shrink-0 items-center rounded-full px-4 text-sm transition-colors duration-200 ease-hm"
+        :class="section === s.key ? 'font-medium text-card' : 'text-ink-2 hover:text-ink'"
       >
         {{ s.label }}
-        <span v-if="section === s.key" class="absolute inset-x-3 -bottom-px h-0.5 rounded-full bg-tan" />
       </RouterLink>
     </nav>
 

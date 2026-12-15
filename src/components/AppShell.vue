@@ -25,7 +25,7 @@ async function signOut() {
   <div class="min-h-full md:grid md:grid-cols-[248px_1fr]">
     <!-- Phone top bar -->
     <header class="sticky top-0 z-20 flex h-14 items-center justify-between bg-side px-4 text-side-text md:hidden">
-      <span class="flex items-center gap-2 font-semibold text-card"><span><span class="text-tan">½</span>M</span><span class="font-normal text-side-muted">Operations</span></span>
+      <span class="flex items-center gap-2 font-semibold text-card"><span><span class="text-page/80">½</span>M</span><span class="font-normal text-side-muted">Operations</span></span>
       <button class="btn btn-sm btn-icon bg-side-2 hover:bg-side-2" :aria-expanded="open" aria-label="Menu" @click="open = !open">
         <X v-if="open" :size="18" :stroke-width="1.5" /><Menu v-else :size="18" :stroke-width="1.5" />
       </button>
@@ -36,7 +36,7 @@ async function signOut() {
       class="flex-col bg-side px-3 pb-4 text-side-text md:sticky md:top-0 md:h-screen"
     >
       <div class="hidden h-16 items-center gap-3 px-3 md:flex">
-        <span class="text-[22px] leading-none font-semibold text-card"><span class="text-tan">½</span>M</span>
+        <span class="text-[22px] leading-none font-semibold text-card"><span class="text-page/80">½</span>M</span>
         <span class="text-[13px] leading-4 text-side-muted">Half Million<br />Operations</span>
       </div>
 
@@ -57,12 +57,12 @@ async function signOut() {
         <RouterLink to="/activity" class="nav" :class="{ on: route.path === '/activity' }"><Activity :size="16" :stroke-width="1.5" />Activity log</RouterLink>
       </nav>
 
-      <div class="mt-auto border-t border-white/10 px-3 pt-4 text-[13px]">
+      <div class="mt-auto border-t border-white/15 px-3 pt-4 text-[13px]">
         <p class="font-medium text-card">{{ auth.user?.name }}</p>
         <p class="text-side-muted">{{ isAdmin ? 'Admin' : `${auth.department?.name ?? ''} manager` }}</p>
         <div class="mt-3 flex gap-4">
-          <RouterLink to="/account" class="flex items-center gap-1.5 text-tan hover:text-card"><KeyRound :size="14" :stroke-width="1.5" />Password</RouterLink>
-          <button class="flex items-center gap-1.5 text-tan hover:text-card" @click="signOut"><LogOut :size="14" :stroke-width="1.5" />Sign out</button>
+          <RouterLink to="/account" class="flex items-center gap-1.5 text-side-text transition-colors hover:text-card"><KeyRound :size="14" :stroke-width="1.5" />Password</RouterLink>
+          <button class="flex items-center gap-1.5 text-side-text transition-colors hover:text-card" @click="signOut"><LogOut :size="14" :stroke-width="1.5" />Sign out</button>
         </div>
       </div>
     </aside>
@@ -76,9 +76,9 @@ async function signOut() {
 <style scoped>
 @reference "../styles/main.css";
 .nav {
-  @apply flex h-9 items-center gap-2.5 rounded-lg px-3 text-sm text-side-text transition-colors duration-150 ease-hm hover:bg-side-2 hover:text-card;
+  @apply flex h-9 items-center gap-2.5 rounded-lg px-3 text-sm text-side-text transition-colors duration-150 ease-hm hover:bg-white/10 hover:text-card;
 }
-.nav.on { @apply bg-side-2 text-card shadow-[inset_2px_0_0_var(--color-tan)]; }
+.nav.on { @apply bg-side-2 font-medium text-card; }
 .nav-label { @apply px-3 pt-6 pb-2 text-xs text-side-muted; }
 .nav-label:first-of-type { @apply pt-4; }
 </style>

@@ -35,8 +35,8 @@ async function submit() {
   <div :class="forced ? 'grid min-h-full place-items-center p-6' : ''">
     <div :class="forced ? 'w-full max-w-[400px]' : ''">
       <div v-if="forced" class="mb-8 text-center">
-        <p class="text-[44px] leading-none font-semibold"><span class="text-tan-ink">½</span>M</p>
-        <p class="mt-2 text-sm text-ink-2">Half Million Operations</p>
+        <p class="inline-grid size-16 place-items-center rounded-[18px] bg-side text-[26px] leading-none font-semibold text-card"><span><span class="text-card/75">½</span>M</span></p>
+        <p class="mt-3 text-sm text-ink-2">Half Million Operations</p>
       </div>
       <PageHeader v-else title="Change password" sub="Changing your password signs you out on other devices" />
       <form class="card max-w-[440px] p-7" @submit.prevent="submit">
