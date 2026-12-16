@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, reactive, ref } from 'vue';
 import { ChevronLeft, ChevronRight } from 'lucide-vue-next';
 import { api } from '@/api';
 import { useLoad } from '@/load';
@@ -9,7 +9,7 @@ import { ORDER_TARGET, orderingStatus, type Ordering } from './types';
 
 const month = ref(todayLocal().slice(0, 7));
 const lastDay = computed(() => addDays(`${shiftMonth(month.value, 1)}-01`, -1));
-const { data, error, reload } = useLoad(
+const { data, error } = useLoad(
   () => api<{ ordering: Ordering[] }>(`/warehouse/ordering?from=${month.value}-01&to=${lastDay.value}`),
   [month],
 );
@@ -20,7 +20,7 @@ const rows = computed(() => {
   const out: { date: string; time: string; remarks: string }[] = [];
   for (let d = `${month.value}-01`; d <= lastDay.value && d <= todayLocal(); d = addDays(d, 1)) {
     const o = saved.get(d);
-    out.push({ date: d, time: o?.order_time ?? '', remarks: o?.remarks ?? '' });
+    out.push(reactive({ date: d, time: o?.order_time ?? '', remarks: o?.remarks ?? '' }));
   }
   return out.reverse();
 });
@@ -31,8 +31,8 @@ async function save(r: { date: string; time: string; remarks: string }) {
   saveError.value = null;
   try {
     await api(`/warehouse/ordering/${r.date}`, { method: 'PUT', body: { order_time: r.time || null, remarks: r.remarks } });
+    // No reload: the row already shows what was saved, and a reload would wipe what is typed in other rows.
     savedAt.value = r.date;
-    reload();
   } catch (e) {
     saveError.value = (e as Error).message;
   }

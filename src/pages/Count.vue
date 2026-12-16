@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // The warehouse count link: no sign-in. Pick your warehouse, then enter today's mug count and shipments.
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { CheckCircle2 } from 'lucide-vue-next';
 import { api } from '@/api';
 import { addDays, fmt, fmtDay } from '@/format';
@@ -23,17 +23,21 @@ const loadError = ref<string | null>(null);
 async function load() {
   try {
     data.value = await api<Data>(`/count/${token}`);
+    loadError.value = null;
   } catch (e) {
     loadError.value = (e as Error).message;
   }
 }
-load();
 
 // The name and warehouse are remembered on this phone, so tomorrow it opens ready to count.
 const name = ref(localStorage.getItem('count:name') ?? '');
 const whId = ref(Number(localStorage.getItem('count:warehouse')) || 0);
 watch(name, (v) => localStorage.setItem('count:name', v));
 watch(whId, (v) => localStorage.setItem('count:warehouse', String(v)));
+// A warehouse remembered on this phone that is no longer in the list starts again from the placeholder.
+watch(data, (d) => {
+  if (d && whId.value && !d.warehouses.some((w) => w.id === whId.value)) whId.value = 0;
+});
 const wh = computed(() => data.value?.warehouses.find((w) => w.id === whId.value) ?? null);
 const day = ref<'today' | 'yesterday'>('today');
 const date = computed(() => (data.value ? (day.value === 'today' ? data.value.today : addDays(data.value.today, -1)) : ''));
@@ -43,15 +47,16 @@ watch(wh, (w) => {
   if (w && !w.ships) tab.value = 'mugs';
 });
 
-// ---------- mug count, filled in with this warehouse's latest count ----------
+// ---------- mug count, filled in with this warehouse's count for the chosen day, or the one before it ----------
 const qty = ref<Record<number, string>>({});
 const lastCount = ref<string | null>(null);
 function fillMugs() {
   const d = data.value;
   if (!d || !wh.value) return;
-  const mine = d.counts.filter((c) => c.warehouse_id === wh.value!.id);
+  // Newest first per mug, so the first count on or before the chosen day is the one to start from.
+  const mine = d.counts.filter((c) => c.warehouse_id === wh.value!.id && c.date <= date.value).sort((a, b) => b.date.localeCompare(a.date));
   qty.value = Object.fromEntries(d.mugs.map((m) => [m.id, String(mine.find((c) => c.mug_id === m.id)?.quantity ?? '')]));
-  lastCount.value = mine.reduce<string | null>((a, c) => (!a || c.date > a ? c.date : a), null);
+  lastCount.value = mine[0]?.date ?? null;
 }
 const groups = computed(() =>
   CATEGORIES.map((c) => ({ ...c, mugs: (data.value?.mugs ?? []).filter((m) => m.category === c.key) })).filter((g) => g.mugs.length),
@@ -64,8 +69,26 @@ function fillShip() {
   const s = data.value?.shipments.find((x) => x.warehouse_id === whId.value && x.date === date.value);
   ship.value = s ? { orders: String(s.orders), on_time: String(s.on_time), emergency: String(s.emergency), reason: s.reason } : { orders: '', on_time: '', emergency: '0', reason: '' };
 }
-watch([data, whId], fillMugs, { immediate: true });
-watch([data, whId, date], fillShip, { immediate: true });
+// Forms refill when the warehouse or day changes, never on a reload, so typing in one tab survives saving the other.
+function fillBoth() {
+  fillMugs();
+  fillShip();
+}
+watch([whId, date], fillBoth);
+load().then(fillBoth);
+
+// A page left open overnight: on coming back, fetch again and move to the new day.
+async function onVisible() {
+  if (document.visibilityState !== 'visible' || !data.value) return;
+  const before = data.value.today;
+  await load();
+  if (data.value.today !== before) {
+    day.value = 'today';
+    fillBoth();
+  }
+}
+document.addEventListener('visibilitychange', onVisible);
+onBeforeUnmount(() => document.removeEventListener('visibilitychange', onVisible));
 
 const busy = ref(false);
 const error = ref<string | null>(null);
@@ -81,6 +104,7 @@ async function saveMugs() {
     await api(`/count/${token}/mugs`, { method: 'PUT', body: { warehouse_id: whId.value, date: date.value, name: name.value, counts } });
     done.value = `Mug count saved for ${wh.value!.name}, ${fmtDay(date.value)}. ${counts.length} mugs. Thank you.`;
     await load();
+    fillMugs();
     scrollTo({ top: 0, behavior: 'smooth' });
   } catch (e) {
     error.value = (e as Error).message;
@@ -96,6 +120,7 @@ async function saveShip() {
     await api(`/count/${token}/shipments`, { method: 'PUT', body: { warehouse_id: whId.value, date: date.value, name: name.value, ...ship.value } });
     done.value = `Shipments saved for ${wh.value!.name}, ${fmtDay(date.value)}. Thank you.`;
     await load();
+    fillShip();
     scrollTo({ top: 0, behavior: 'smooth' });
   } catch (e) {
     error.value = (e as Error).message;
