@@ -1,16 +1,16 @@
 // Warehouse department: mug stock and shipments. The warehouse team enters them through a shared count link
 // (see count.ts); the manager and admin see them here, manage the mug list and the link, and enter On Time Ordering.
-import { Hono, type Next } from 'hono';
-import { audit, body, fail, requireAuth, str, type AppEnv, type Ctx } from './lib';
+// The monthly sections (KPIs, stock and logistics, inventory, dead stock and the rest) live in worker/wh/.
+import { Hono } from 'hono';
+import { body, fail, str, type AppEnv, type Ctx } from './lib';
 import { addDays } from './roastery-calc';
+import { date, isDate, log, text, warehouseOnly } from './wh/common';
+
+export { isDate, text };
 
 const r = new Hono<AppEnv>();
 
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
-export const isDate = (v: unknown): v is string => typeof v === 'string' && DATE.test(v) && !Number.isNaN(Date.parse(v));
-const date = (v: unknown, field = 'Date') => (isDate(v) ? v : fail(400, `${field} must be YYYY-MM-DD.`));
 export const CATEGORIES = ['hot', 'cold', 'stanley'];
-export const text = (v: unknown, max = 500) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 
 /** Latest two counts per mug and warehouse: the current level and the one before. */
 export const latestCountsSql = (limit: number) =>
@@ -24,17 +24,7 @@ export function newToken() {
   return btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-// Admin, or the manager of the Warehouse department.
-r.use('*', requireAuth, async (c: Ctx, next: Next) => {
-  const dept = await c.env.DB.prepare("SELECT id FROM departments WHERE slug = 'warehouse'").first<{ id: number }>();
-  const u = c.get('user');
-  if (!dept || (u.role !== 'admin' && u.department_id !== dept.id)) return fail(404, 'Not found.');
-  c.set('deptId', dept.id);
-  await next();
-});
-
-const log = (c: Ctx, action: string, entity: string, id: number | null, details?: unknown) =>
-  audit(c, action, entity, id, c.get('deptId'), details);
+r.use('*', ...warehouseOnly);
 
 // ---------- mugs ----------
 

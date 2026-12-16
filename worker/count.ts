@@ -38,7 +38,7 @@ r.get('/:token', async (c) => {
   const dept = await linkDept(c);
   const today = riyadhDate(new Date());
   const [warehouses, mugs, counts, shipments] = await c.env.DB.batch([
-    c.env.DB.prepare('SELECT id, name, region, counts_mugs, ships FROM wh_warehouses ORDER BY sort_order, id'),
+    c.env.DB.prepare('SELECT id, name, region, counts_mugs, ships FROM wh_warehouses WHERE counts_mugs = 1 OR ships = 1 ORDER BY sort_order, id'),
     c.env.DB.prepare('SELECT id, category, name FROM wh_mugs WHERE active = 1 ORDER BY sort_order, id'),
     // The last two counts of each active mug, so the form can start from the count before the chosen day.
     c.env.DB.prepare(
