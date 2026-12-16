@@ -20,12 +20,17 @@ interface Data {
 const token = location.pathname.split('/')[2] ?? '';
 const data = ref<Data | null>(null);
 const loadError = ref<string | null>(null);
+// Only the newest request counts, so a slow older reply never replaces fresher numbers.
+let run = 0;
 async function load() {
+  const mine = ++run;
   try {
-    data.value = await api<Data>(`/count/${token}`);
+    const d = await api<Data>(`/count/${token}`);
+    if (mine !== run) return;
+    data.value = d;
     loadError.value = null;
   } catch (e) {
-    loadError.value = (e as Error).message;
+    if (mine === run) loadError.value = (e as Error).message;
   }
 }
 
@@ -103,8 +108,8 @@ async function saveMugs() {
   try {
     await api(`/count/${token}/mugs`, { method: 'PUT', body: { warehouse_id: whId.value, date: date.value, name: name.value, counts } });
     done.value = `Mug count saved for ${wh.value!.name}, ${fmtDay(date.value)}. ${counts.length} mugs. Thank you.`;
+    lastCount.value = date.value;
     await load();
-    fillMugs();
     scrollTo({ top: 0, behavior: 'smooth' });
   } catch (e) {
     error.value = (e as Error).message;
@@ -120,7 +125,6 @@ async function saveShip() {
     await api(`/count/${token}/shipments`, { method: 'PUT', body: { warehouse_id: whId.value, date: date.value, name: name.value, ...ship.value } });
     done.value = `Shipments saved for ${wh.value!.name}, ${fmtDay(date.value)}. Thank you.`;
     await load();
-    fillShip();
     scrollTo({ top: 0, behavior: 'smooth' });
   } catch (e) {
     error.value = (e as Error).message;
