@@ -47,6 +47,10 @@ const wh = computed(() => data.value?.warehouses.find((w) => w.id === whId.value
 const day = ref<'today' | 'yesterday'>('today');
 const date = computed(() => (data.value ? (day.value === 'today' ? data.value.today : addDays(data.value.today, -1)) : ''));
 const tab = ref<'mugs' | 'shipments'>('mugs');
+// Riyadh and Jeddah count mugs under one name and enter shipments under their shipping warehouses.
+const shipsUnder = computed(() =>
+  wh.value && !wh.value.ships ? (data.value?.warehouses ?? []).filter((w) => w.ships && !w.counts_mugs && w.region === wh.value!.region) : [],
+);
 watch(wh, (w) => {
   if (w && !w.counts_mugs) tab.value = 'shipments';
   if (w && !w.ships) tab.value = 'mugs';
@@ -187,6 +191,14 @@ const delayed = computed(() => {
           </div>
 
           <ErrorBox :error="error" />
+
+          <p v-if="shipsUnder.length" class="mb-4 rounded-lg border border-line bg-card px-4 py-3 text-[13px] text-ink-2">
+            Shipments for {{ wh.name }} are entered under
+            <template v-for="(w, i) in shipsUnder" :key="w.id">
+              <span v-if="i">{{ i === shipsUnder.length - 1 ? ' or ' : ', ' }}</span>
+              <button type="button" class="font-medium text-ink underline underline-offset-2" @click="whId = w.id">{{ w.name }}</button>
+            </template>
+          </p>
 
           <!-- Mug count -->
           <form v-if="tab === 'mugs' && wh.counts_mugs" @submit.prevent="saveMugs">
