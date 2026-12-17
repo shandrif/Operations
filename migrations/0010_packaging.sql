@@ -28,12 +28,14 @@ CREATE TABLE roastery_pack_materials (
   note       TEXT NOT NULL DEFAULT ''
 );
 
--- How much of each material one unit of a product uses.
+-- How much of each material one unit of a product uses. A recipe has versions: each version is in force from
+-- from_date until the product's next version, so changing a recipe never changes the material packing already used.
 CREATE TABLE roastery_pack_recipe (
   product_id  INTEGER NOT NULL REFERENCES roastery_products(id),
+  from_date   TEXT NOT NULL,
   material_id INTEGER NOT NULL REFERENCES roastery_pack_materials(id),
   per_unit    REAL NOT NULL,
-  PRIMARY KEY (product_id, material_id)
+  PRIMARY KEY (product_id, from_date, material_id)
 );
 
 -- Material received, and stock counts.

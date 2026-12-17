@@ -5,7 +5,7 @@ import { Plus, Trash2 } from 'lucide-vue-next';
 import { api } from '@/api';
 import { useLoad } from '@/load';
 import { fmt, fmtDate, todayLocal } from '@/format';
-import { materialStock } from '../../../worker/packaging';
+import { materialStock, recipeOn } from '../../../worker/packaging';
 import ErrorBox from '@/components/ErrorBox.vue';
 import Modal from '@/components/Modal.vue';
 import { shortName, type PackMaterial, type PackMaterialsData, type Product } from './types';
@@ -23,9 +23,10 @@ const rows = computed(() => {
 });
 const low = (r: (typeof rows.value)[number]) => r.stock < 0 || (r.low_level != null && r.stock <= r.low_level);
 const materialName = (id: number) => data.value?.materials.find((m) => m.id === id)?.name ?? '';
-const recipeText = (productId: number) =>
-  (data.value?.recipe ?? [])
-    .filter((r) => r.product_id === productId)
+const today = todayLocal();
+const versionsOf = (productId: number) => [...new Set((data.value?.recipe ?? []).filter((r) => r.product_id === productId).map((r) => r.from_date))].sort();
+const recipeText = (productId: number, on = today) =>
+  (recipeOn(data.value?.recipe ?? [], productId, on)?.rows ?? [])
     .map((r) => `${fmt(r.per_unit, r.per_unit % 1 ? 3 : 0)} × ${materialName(r.material_id)}`)
     .join(', ');
 const productRows = computed(() => (products.data.value?.products ?? []).filter((p) => p.active || recipeText(p.id)));
@@ -83,19 +84,29 @@ const removeMove = (id: number) => {
 };
 
 // ---------- recipe ----------
-const recipe = ref<{ product: Product; values: Record<number, string | number> } | null>(null);
-function openRecipe(p: Product) {
-  formError.value = null;
+const recipe = ref<{ product: Product; from: string; values: Record<number, string | number> } | null>(null);
+// The amounts shown are the version in force on the chosen date; saving makes them the version from that date on.
+function valuesOn(productId: number, on: string) {
   const values: Record<number, string | number> = {};
-  for (const r of data.value?.recipe ?? []) if (r.product_id === p.id) values[r.material_id] = r.per_unit;
-  recipe.value = { product: p, values };
+  for (const r of recipeOn(data.value?.recipe ?? [], productId, on)?.rows ?? []) values[r.material_id] = r.per_unit;
+  return values;
+}
+function openRecipe(p: Product, from = today) {
+  formError.value = null;
+  recipe.value = { product: p, from, values: valuesOn(p.id, from) };
+}
+function changeFrom(v: string) {
+  if (!recipe.value || !v) return;
+  recipe.value.from = v;
+  recipe.value.values = valuesOn(recipe.value.product.id, v);
 }
 const recipeMaterials = computed(() => (data.value?.materials ?? []).filter((m) => m.active || recipe.value?.values[m.id]));
+const recipeVersions = computed(() => (recipe.value ? versionsOf(recipe.value.product.id) : []));
 const saveRecipe = () =>
   run(async () => {
     const r = recipe.value!;
     const items = Object.entries(r.values).filter(([, v]) => v !== '' && v != null && Number(v) > 0).map(([id, v]) => ({ material_id: Number(id), per_unit: Number(v) }));
-    await api(`/roastery/pack-recipe/${r.product.id}`, { method: 'PUT', body: { items } });
+    await api(`/roastery/pack-recipe/${r.product.id}`, { method: 'PUT', body: { from: r.from, items } });
   }, () => (recipe.value = null));
 const hiddenCount = computed(() => (data.value?.materials ?? []).filter((m) => !m.active).length);
 </script>
@@ -147,7 +158,10 @@ const hiddenCount = computed(() => (data.value?.materials ?? []).filter((m) => !
         <tbody>
           <tr v-for="p in productRows" :key="p.id">
             <td>{{ shortName(p.name) }}<p class="code">{{ p.code }}</p></td>
-            <td :class="recipeText(p.id) ? '' : 'text-ink-3'">{{ recipeText(p.id) || 'Not set' }}</td>
+            <td :class="recipeText(p.id) ? '' : 'text-ink-3'">
+              {{ recipeText(p.id) || 'Not set' }}
+              <p v-if="versionsOf(p.id).length > 1" class="text-ink-3">Since {{ fmtDate(recipeOn(data.recipe, p.id, today)!.from_date) }} · {{ versionsOf(p.id).length }} versions</p>
+            </td>
             <td class="w-20 text-right"><button class="btn btn-quiet btn-sm" :disabled="!data.materials.length" @click="openRecipe(p)">Edit</button></td>
           </tr>
         </tbody>
@@ -176,13 +190,13 @@ const hiddenCount = computed(() => (data.value?.materials ?? []).filter((m) => !
     <form @submit.prevent="saveMove">
       <ErrorBox :error="formError" />
       <div class="grid grid-cols-2 gap-3">
-        <div class="field"><label class="label" for="vd">Date</label><input id="vd" v-model="move.date" class="input" type="date" required /></div>
+        <div class="field"><label class="label" for="vd">Date</label><input id="vd" v-model="move.date" class="input" type="date" :max="today" required /></div>
         <div class="field">
           <label class="label" for="vq">{{ move.kind === 'received' ? 'Quantity received' : 'Quantity counted' }} ({{ move.material.unit }})</label>
           <input id="vq" v-model="move.quantity" class="input text-right tabular-nums" type="number" min="0" step="any" required />
         </div>
       </div>
-      <p v-if="move.kind === 'count'" class="hint -mt-2 mb-4">A count replaces the stock at the end of that day</p>
+      <p v-if="move.kind === 'count'" class="hint -mt-2 mb-4">Count before the day's packing and deliveries. Anything packed or received on this date is taken off or added after the count</p>
       <div class="field"><label class="label" for="vn">Note</label><input id="vn" v-model="move.note" class="input" maxlength="300" placeholder="Optional, for example supplier or delivery note" /></div>
       <div class="flex justify-end gap-2">
         <button type="button" class="btn btn-quiet" @click="move = null">Cancel</button>
@@ -212,6 +226,15 @@ const hiddenCount = computed(() => (data.value?.materials ?? []).filter((m) => !
   <Modal v-if="recipe" :title="`What ${shortName(recipe.product.name)} uses`" @close="recipe = null">
     <form @submit.prevent="saveRecipe">
       <ErrorBox :error="formError" />
+      <div class="field">
+        <label class="label" for="rf">Applies from</label>
+        <input id="rf" :value="recipe.from" class="input w-44" type="date" required @change="changeFrom(($event.target as HTMLInputElement).value)" />
+        <span class="hint">Packing from this date on uses these amounts. Earlier packing keeps the amounts it was packed with. Clear every amount to remove the version for this date.</span>
+      </div>
+      <p v-if="recipeVersions.length" class="-mt-2 mb-4 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-ink-3">
+        Versions:
+        <button v-for="v in recipeVersions" :key="v" type="button" class="underline-offset-2 hover:text-ink hover:underline" :class="v === recipe.from ? 'text-ink' : ''" @click="changeFrom(v)">{{ fmtDate(v) }}</button>
+      </p>
       <p class="mb-4 text-[13px] text-ink-2">For one {{ recipe.product.unit === 'kg' ? 'kg' : recipe.product.unit === 'pcs' ? 'piece' : recipe.product.unit }}. Leave empty for materials it does not use. For a carton of 24, type 0.04167 or 1/24 as a decimal.</p>
       <div class="divide-y divide-line rounded-lg border border-line">
         <div v-for="m in recipeMaterials" :key="m.id" class="flex items-center gap-3 px-3 py-2">

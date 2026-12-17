@@ -109,7 +109,7 @@ export interface PackMaterial { id: number; name: string; unit: string; low_leve
 export interface PackMove { id: number; material_id: number; date: string; kind: 'received' | 'count'; quantity: number; note: string; created_at: string; created_by_name: string | null }
 export interface PackMaterialsData {
   materials: PackMaterial[];
-  recipe: { product_id: number; material_id: number; per_unit: number }[];
+  recipe: { product_id: number; material_id: number; per_unit: number; from_date: string }[];
   moves: PackMove[];
   lines: { date: string; product_id: number; quantity: number; roast_date: string | null }[];
 }
