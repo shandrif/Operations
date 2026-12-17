@@ -2,6 +2,7 @@ import { Hono, type Next } from 'hono';
 import { addDays, monthDays, weekStart } from './roastery-calc';
 import { audit, body, fail, requireAuth, str, type AppEnv, type Ctx } from './lib';
 import { checkLowStock } from './notify';
+import { cleanSections, type Section } from './factory-update';
 
 
 const r = new Hono<AppEnv>();
@@ -407,6 +408,74 @@ r.get('/summary', async (c) => {
     last_entry: (lastEntry.results[0] as any).date,
     weeks: await weeks(c, addDays(thisWeek, -7 * 25), thisWeek),
   });
+});
+
+// ---------- factory updates ----------
+// Free-form: any headings and points, so the factory can report whatever happened that week.
+
+interface UpdateRow { id: number; date: string; title: string; sections: string; created_at: string; updated_at: string; updated_by_name: string | null }
+const parseUpdate = (u: UpdateRow) => ({ ...u, sections: JSON.parse(u.sections) as Section[] });
+const updateBody = async (c: Ctx) => {
+  const b = await body(c);
+  let sections: Section[] = [];
+  try {
+    sections = cleanSections(b.sections);
+  } catch (e) {
+    fail(400, (e as Error).message);
+  }
+  return { date: date(b.date), title: text(b.title, 150), sections };
+};
+const UPDATE_SELECT = `SELECT f.id, f.date, f.title, f.sections, f.created_at, f.updated_at, u.name AS updated_by_name
+  FROM roastery_factory_updates f LEFT JOIN users u ON u.id = f.updated_by`;
+
+r.get('/updates', async (c) => {
+  const from = c.req.query('from');
+  const to = c.req.query('to');
+  const q = from && to
+    ? c.env.DB.prepare(`${UPDATE_SELECT} WHERE f.date BETWEEN ? AND ? ORDER BY f.date DESC`).bind(date(from, 'From'), date(to, 'To'))
+    : c.env.DB.prepare(`${UPDATE_SELECT} ORDER BY f.date DESC`);
+  const { results } = await q.all<UpdateRow>();
+  return c.json({ updates: results.map(parseUpdate) });
+});
+
+r.post('/updates', async (c) => {
+  const u = await updateBody(c);
+  const me = c.get('user').id;
+  const row = await c.env.DB.prepare(
+    `INSERT INTO roastery_factory_updates (date, title, sections, created_by, updated_by) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(date) DO NOTHING RETURNING id`,
+  )
+    .bind(u.date, u.title, JSON.stringify(u.sections), me, me)
+    .first<{ id: number }>();
+  if (!row) return fail(409, 'There is already an update for this date. Open it and edit it instead.');
+  await log(c, 'create', 'factory update', row.id, u);
+  return c.json({ id: row.id }, 201);
+});
+
+r.patch('/updates/:id', async (c) => {
+  const id = Number(c.req.param('id'));
+  const before = await c.env.DB.prepare('SELECT date, title, sections FROM roastery_factory_updates WHERE id = ?').bind(id).first<{ date: string; title: string; sections: string }>();
+  if (!before) return fail(404, 'Update not found.');
+  const u = await updateBody(c);
+  try {
+    await c.env.DB.prepare("UPDATE roastery_factory_updates SET date = ?, title = ?, sections = ?, updated_by = ?, updated_at = datetime('now') WHERE id = ?")
+      .bind(u.date, u.title, JSON.stringify(u.sections), c.get('user').id, id)
+      .run();
+  } catch (e) {
+    if (String(e).includes('UNIQUE')) fail(409, 'There is already an update for this date.');
+    throw e;
+  }
+  await log(c, 'update', 'factory update', id, { before: { ...before, sections: JSON.parse(before.sections) }, after: u });
+  return c.json({ ok: true });
+});
+
+r.delete('/updates/:id', async (c) => {
+  const id = Number(c.req.param('id'));
+  const before = await c.env.DB.prepare('SELECT date, title, sections FROM roastery_factory_updates WHERE id = ?').bind(id).first<{ date: string; title: string; sections: string }>();
+  if (!before) return fail(404, 'Update not found.');
+  await c.env.DB.prepare('DELETE FROM roastery_factory_updates WHERE id = ?').bind(id).run();
+  await log(c, 'delete', 'factory update', id, { ...before, sections: JSON.parse(before.sections) });
+  return c.json({ ok: true });
 });
 
 export default r;

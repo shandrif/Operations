@@ -2,8 +2,9 @@
 // stock on hand with days on hand, green bean orders, weekly report).
 import { api } from '@/api';
 import type { ExportColumn, ExportSheet } from '@/excel';
-import { addDays, fmtDay, fmtMonth, todayLocal, weekLabel, weekday } from '@/format';
+import { addDays, fmtDay, fmtMonth, shiftMonth, todayLocal, weekLabel, weekday } from '@/format';
 import { activitySheet } from '@/activity';
+import { updateRows, type FactoryUpdate } from '../../../worker/factory-update';
 import { STATUS_LABEL, daysOnHand, latestLevels, tons, utilisation, type DayInfo, type Entry, type Order, type Product, type Production, type Stock, type Week, type WeekReport } from './types';
 
 interface GridRow { code: string; old: string; name: string; unit: string; total: number; days: Record<string, number> }
@@ -79,6 +80,22 @@ function productionSheets(products: Product[], entries: Entry[], dayInfo: DayInf
   ];
 }
 
+/** Factory updates dated within [from, to], one row per point, like the slide's bullet list. */
+async function updatesSheet(from: string, to: string): Promise<ExportSheet> {
+  const { updates } = await api<{ updates: FactoryUpdate[] }>(`/roastery/updates?from=${from}&to=${to}`);
+  return {
+    name: 'Factory updates',
+    rows: updateRows([...updates].reverse()),
+    columns: [
+      { header: 'Date', value: (x) => new Date(`${x.date}T00:00:00`), format: 'dd-mmm-yyyy', width: 13 },
+      { header: 'Title', value: (x) => x.title, width: 14 },
+      { header: 'Heading', value: (x) => x.section, width: 32 },
+      { header: 'Point', value: (x) => (x.level ? `    ${x.point}` : x.point), width: 80 },
+      { header: 'Status', value: (x) => x.status, width: 10 },
+    ],
+  };
+}
+
 export async function roasterySheets(month: string): Promise<ExportSheet[]> {
   const [{ products }, prod, stock, { orders }, { weeks }] = await Promise.all([
     api<{ products: Product[] }>('/roastery/products'),
@@ -131,6 +148,7 @@ export async function roasterySheets(month: string): Promise<ExportSheet[]> {
       ],
     },
     { name: 'Green bean orders', rows: orders, columns: ORDER_COLUMNS },
+    await updatesSheet(`${month}-01`, addDays(`${shiftMonth(month, 1)}-01`, -1)),
     {
       name: 'Weekly report',
       rows: weeks,
@@ -260,6 +278,7 @@ export async function roasteryWeekSheets(sunday: string): Promise<ExportSheet[]>
       ],
     },
     { name: 'Orders due', rows: r.orders, columns: ORDER_COLUMNS },
+    await updatesSheet(sunday, saturday),
     activitySheet(r.activity),
   ];
 }

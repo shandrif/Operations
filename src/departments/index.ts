@@ -19,6 +19,7 @@ export const modules: Record<string, DepartmentModule> = {
       { key: 'stock', label: 'Stock on hand' },
       { key: 'orders', label: 'Green bean orders' },
       { key: 'weekly', label: 'Weekly report' },
+      { key: 'updates', label: 'Factory update' },
       { key: 'products', label: 'Products' },
     ],
     Home: defineAsyncComponent(() => import('./roastery/RoasteryHome.vue')),
