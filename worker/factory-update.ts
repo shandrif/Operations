@@ -9,9 +9,18 @@ export interface Point { text: string; level: 0 | 1; status: PointStatus }
 export interface Section { title: string; items: Point[] }
 export interface FactoryUpdate { date: string; title: string; sections: Section[] }
 
+import { addDays, weekNumber, weekStart } from './roastery-calc';
+
+/** The automatic title: the last full week before the report date, as on the factory slide (13 Dec reports Week 50). */
+export function defaultTitle(date: string): string {
+  return `Week ${weekNumber(addDays(weekStart(date), -7)).week}`;
+}
+
 export const STATUS_LABEL: Record<PointStatus, string> = { '': '', pending: 'Pending', done: 'Done' };
 const MAX_SECTIONS = 40;
 const MAX_POINTS = 100;
+/** Keeps an update and its before/after activity-log entry well inside D1's row size. */
+const MAX_BYTES = 200_000;
 
 const s = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 
@@ -37,6 +46,7 @@ export function cleanSections(v: unknown): Section[] {
     if (!title && !points.length) continue;
     out.push({ title, items: points });
   }
+  if (new TextEncoder().encode(JSON.stringify(out)).length > MAX_BYTES) fail(400, 'This update is too long. Split it into two updates.');
   return out;
 }
 

@@ -4,7 +4,7 @@ import { api } from '@/api';
 import type { ExportColumn, ExportSheet } from '@/excel';
 import { addDays, fmtDay, fmtMonth, shiftMonth, todayLocal, weekLabel, weekday } from '@/format';
 import { activitySheet } from '@/activity';
-import { updateRows, type FactoryUpdate } from '../../../worker/factory-update';
+import { defaultTitle, updateRows, type FactoryUpdate } from '../../../worker/factory-update';
 import { STATUS_LABEL, daysOnHand, latestLevels, tons, utilisation, type DayInfo, type Entry, type Order, type Product, type Production, type Stock, type Week, type WeekReport } from './types';
 
 interface GridRow { code: string; old: string; name: string; unit: string; total: number; days: Record<string, number> }
@@ -88,7 +88,7 @@ async function updatesSheet(from: string, to: string): Promise<ExportSheet> {
     rows: updateRows([...updates].reverse()),
     columns: [
       { header: 'Date', value: (x) => new Date(`${x.date}T00:00:00`), format: 'dd-mmm-yyyy', width: 13 },
-      { header: 'Title', value: (x) => x.title, width: 14 },
+      { header: 'Title', value: (x) => x.title || defaultTitle(x.date), width: 14 },
       { header: 'Heading', value: (x) => x.section, width: 32 },
       { header: 'Point', value: (x) => (x.level ? `    ${x.point}` : x.point), width: 80 },
       { header: 'Status', value: (x) => x.status, width: 10 },

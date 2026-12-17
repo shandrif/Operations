@@ -5,9 +5,8 @@ import { computed, nextTick, ref, watch } from 'vue';
 import { ArrowDown, ArrowUp, CircleCheck, IndentDecrease, IndentIncrease, Pencil, Plus, Trash2, X } from 'lucide-vue-next';
 import { api, fmtDateTime } from '@/api';
 import { useLoad } from '@/load';
-import { fmtDate, todayLocal, weekLabel } from '@/format';
-import { weekStart } from '../../../worker/roastery-calc';
-import type { Point, PointStatus, Section } from '../../../worker/factory-update';
+import { fmtDate, todayLocal } from '@/format';
+import { defaultTitle, type Point, type PointStatus, type Section } from '../../../worker/factory-update';
 import ErrorBox from '@/components/ErrorBox.vue';
 import Modal from '@/components/Modal.vue';
 
@@ -21,10 +20,10 @@ watch(updates, (list) => {
   if (selectedId.value && !list.some((u) => u.id === selectedId.value)) selectedId.value = null;
 });
 
-const titleOf = (u: { title: string; date: string }) => u.title || weekLabel(weekStart(u.date));
+const titleOf = (u: { title: string; date: string }) => u.title || defaultTitle(u.date);
 
 // ---------- editing ----------
-interface Draft { id: number; date: string; title: string; sections: Section[] }
+interface Draft { id: number; date: string; title: string; sections: Section[]; updated_at: string | null }
 const draft = ref<Draft | null>(null);
 const original = ref('');
 const busy = ref(false);
@@ -40,7 +39,8 @@ function startNew() {
   draft.value = {
     id: 0,
     date: today,
-    title: weekLabel(weekStart(today)),
+    title: defaultTitle(today),
+    updated_at: null,
     sections: last ? copy(last.sections) : [{ title: 'Coffee beans', items: [] }, { title: 'Machines: maintenance and services', items: [] }],
   };
   original.value = '';
@@ -48,10 +48,18 @@ function startNew() {
 }
 function edit(u: Update) {
   selectedId.value = u.id;
-  draft.value = { id: u.id, date: u.date, title: titleOf(u), sections: copy(u.sections) };
+  draft.value = { id: u.id, date: u.date, title: titleOf(u), sections: copy(u.sections), updated_at: u.updated_at };
   original.value = JSON.stringify(draft.value);
   saveError.value = null;
 }
+// A title still reading the automatic week label follows the date when the date changes.
+watch(
+  () => draft.value?.date,
+  (now, before) => {
+    const d = draft.value;
+    if (d && now && before && d.title === defaultTitle(before)) d.title = defaultTitle(now);
+  },
+);
 function cancel() {
   if (draft.value && JSON.stringify(draft.value) !== original.value && !confirm('Discard the changes to this update?')) return;
   draft.value = null;
@@ -61,7 +69,7 @@ async function save() {
   busy.value = true;
   saveError.value = null;
   try {
-    const body = { date: d.date, title: d.title, sections: d.sections };
+    const body = { date: d.date, title: d.title, sections: d.sections, updated_at: d.updated_at };
     if (d.id) await api(`/roastery/updates/${d.id}`, { method: 'PATCH', body });
     else selectedId.value = (await api<{ id: number }>('/roastery/updates', { body })).id;
     draft.value = null;

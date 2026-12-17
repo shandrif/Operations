@@ -423,7 +423,7 @@ const updateBody = async (c: Ctx) => {
   } catch (e) {
     fail(400, (e as Error).message);
   }
-  return { date: date(b.date), title: text(b.title, 150), sections };
+  return { date: date(b.date), title: text(b.title, 150), sections, seen: typeof b.updated_at === 'string' ? b.updated_at : null };
 };
 const UPDATE_SELECT = `SELECT f.id, f.date, f.title, f.sections, f.created_at, f.updated_at, u.name AS updated_by_name
   FROM roastery_factory_updates f LEFT JOIN users u ON u.id = f.updated_by`;
@@ -439,7 +439,7 @@ r.get('/updates', async (c) => {
 });
 
 r.post('/updates', async (c) => {
-  const u = await updateBody(c);
+  const { seen: _seen, ...u } = await updateBody(c);
   const me = c.get('user').id;
   const row = await c.env.DB.prepare(
     `INSERT INTO roastery_factory_updates (date, title, sections, created_by, updated_by) VALUES (?, ?, ?, ?, ?)
@@ -456,15 +456,21 @@ r.patch('/updates/:id', async (c) => {
   const id = Number(c.req.param('id'));
   const before = await c.env.DB.prepare('SELECT date, title, sections FROM roastery_factory_updates WHERE id = ?').bind(id).first<{ date: string; title: string; sections: string }>();
   if (!before) return fail(404, 'Update not found.');
-  const u = await updateBody(c);
+  // The editor sends the updated_at it opened; a newer save by someone else is not silently overwritten.
+  const { seen, ...u } = await updateBody(c);
+  let changes = 0;
   try {
-    await c.env.DB.prepare("UPDATE roastery_factory_updates SET date = ?, title = ?, sections = ?, updated_by = ?, updated_at = datetime('now') WHERE id = ?")
-      .bind(u.date, u.title, JSON.stringify(u.sections), c.get('user').id, id)
+    const res = await c.env.DB.prepare(
+      "UPDATE roastery_factory_updates SET date = ?, title = ?, sections = ?, updated_by = ?, updated_at = datetime('now') WHERE id = ? AND (? IS NULL OR updated_at = ?)",
+    )
+      .bind(u.date, u.title, JSON.stringify(u.sections), c.get('user').id, id, seen, seen)
       .run();
+    changes = res.meta.changes;
   } catch (e) {
     if (String(e).includes('UNIQUE')) fail(409, 'There is already an update for this date.');
     throw e;
   }
+  if (!changes) return fail(409, 'Someone else saved this update after you opened it. Copy your changes, then reload the page to see theirs.');
   await log(c, 'update', 'factory update', id, { before: { ...before, sections: JSON.parse(before.sections) }, after: u });
   return c.json({ ok: true });
 });

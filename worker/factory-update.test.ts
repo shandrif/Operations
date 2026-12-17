@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { cleanSections, updateRows } from './factory-update';
+import { cleanSections, defaultTitle, updateRows } from './factory-update';
+
+describe('defaultTitle', () => {
+  it('names the last full week, like the 13 Dec 2026 slide titled Week 50', () => {
+    expect(defaultTitle('2026-12-13')).toBe('Week 50');
+    expect(defaultTitle('2026-12-17')).toBe('Week 50');
+    expect(defaultTitle('2026-12-20')).toBe('Week 51');
+  });
+});
 
 describe('cleanSections', () => {
   it('keeps any headings and points, trimmed, with level and status', () => {
@@ -37,6 +45,10 @@ describe('cleanSections', () => {
     expect(() => cleanSections([{ title: 'A', items: 'x' }])).toThrow();
     expect(() => cleanSections(Array.from({ length: 41 }, () => ({ title: 'A', items: [] })))).toThrow();
     expect(() => cleanSections([{ title: 'A', items: Array.from({ length: 101 }, () => ({ text: 'x' })) }])).toThrow();
+  });
+  it('refuses an update that is too large overall', () => {
+    const big = Array.from({ length: 40 }, () => ({ title: 'A', items: Array.from({ length: 10 }, () => ({ text: 'x'.repeat(1000) })) }));
+    expect(() => cleanSections(big)).toThrow('too long');
   });
   it('cuts very long text', () => {
     expect(cleanSections([{ title: 'T'.repeat(300), items: [{ text: 'x'.repeat(2000) }] }])[0]).toEqual({ title: 'T'.repeat(150), items: [{ text: 'x'.repeat(1000), level: 0, status: '' }] });
