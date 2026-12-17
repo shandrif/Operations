@@ -109,7 +109,7 @@ async function pickFile(e: Event) {
   busy.value = true;
   try {
     const { samples: read, missing } = readSheet(await readSheetFile(file), todayLocal());
-    const isNew = uploadNew(read, samples.value);
+    const { isNew } = uploadNew(read, samples.value);
     upload.value = { file: file.name, rows: read.map((s, i) => ({ ...s, duplicate: !isNew[i] })), missing };
   } catch (e) {
     formError.value = (e as Error).message;

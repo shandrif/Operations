@@ -154,11 +154,23 @@ const contentKey = (s: Keyed) => [s.origin, s.supplier, s.lot, s.process, s.rece
 /**
  * Which rows of an uploaded sheet are new. A row is already here when it was uploaded before (same sheetKey), or,
  * failing that, when a sample entered by hand has the same origin, supplier, lot, process and received date.
+ * `byHand` pairs each row matched that way with the stored sample, so the sample can take the row's sheetKey.
  */
-export function uploadNew(rows: (Keyed & Pick<ReadSample, 'sheet_date'>)[], stored: (Keyed & { sheet_key: string | null })[]): boolean[] {
+export function uploadNew(
+  rows: (Keyed & Pick<ReadSample, 'sheet_date'>)[],
+  stored: (Keyed & { sheet_key: string | null })[],
+): { isNew: boolean[]; byHand: { row: number; sample: number }[] } {
   const isNew = newRows(rows.map(sheetKey), stored.flatMap((s) => (s.sheet_key ? [s.sheet_key] : [])));
-  const left = isNew.flatMap((n, i) => (n ? [i] : []));
-  const byHand = newRows(left.map((i) => contentKey(rows[i])), stored.filter((s) => !s.sheet_key).map(contentKey));
-  left.forEach((i, j) => (isNew[i] = byHand[j]));
-  return isNew;
+  const hand = new Map<string, number[]>(); // content key -> stored samples entered by hand, not yet matched
+  stored.forEach((s, i) => {
+    if (!s.sheet_key) hand.set(contentKey(s), [...(hand.get(contentKey(s)) ?? []), i]);
+  });
+  const byHand: { row: number; sample: number }[] = [];
+  isNew.forEach((n, row) => {
+    const sample = n ? hand.get(contentKey(rows[row]))?.shift() : undefined;
+    if (sample === undefined) return;
+    isNew[row] = false;
+    byHand.push({ row, sample });
+  });
+  return { isNew, byHand };
 }

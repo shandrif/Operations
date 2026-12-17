@@ -104,12 +104,12 @@ describe('uploadNew', () => {
   const row = { origin: 'Kenya AA', supplier: 'X', lot: '', process: 'washed', received_date: '2026-12-10', sheet_date: '10/12/2026' };
   it('treats a sample entered by hand with the same details as already here, one for one', () => {
     const hand = { ...row, sheet_key: null };
-    expect(uploadNew([row, row], [hand])).toEqual([false, true]);
-    expect(uploadNew([row], [{ ...hand, received_date: '2026-12-11' }])).toEqual([true]);
+    expect(uploadNew([row, row], [hand])).toEqual({ isNew: [false, true], byHand: [{ row: 0, sample: 0 }] });
+    expect(uploadNew([row], [{ ...hand, received_date: '2026-12-11' }]).isNew).toEqual([true]);
   });
   it('keeps matching an uploaded sample by its sheet row after its details are changed in the app', () => {
     const up = { ...row, received_date: '2026-12-01', origin: 'Kenya AA Nyeri', sheet_key: sheetKey(row) };
-    expect(uploadNew([row], [up])).toEqual([false]);
+    expect(uploadNew([row], [up])).toEqual({ isNew: [false], byHand: [] });
   });
 });
 

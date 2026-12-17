@@ -924,12 +924,23 @@ r.post('/samples/import', async (c) => {
       return fail(400, `Sheet row ${Number(x.row) || i + 1}: ${(e as Error).message}`);
     }
   });
-  const stored = (await c.env.DB.prepare('SELECT origin, supplier, lot, process, received_date, sheet_key FROM roastery_green_samples').all<any>()).results;
-  const isNew = uploadNew(rows.map((x) => ({ ...x.s, sheet_date: x.sheet_date })), stored);
-  const freshRows = rows.filter((_, i) => isNew[i]);
-  const fresh = freshRows.map((x) => x.s);
-  if (fresh.length) await c.env.DB.batch(freshRows.map((x) => insertSample(c, x.s, x.key)));
-  await log(c, 'import', 'green bean samples', null, { file: text(b.file, 200), added: fresh.length, skipped: rows.length - fresh.length, samples: fresh });
+  const stored = (await c.env.DB.prepare('SELECT id, origin, supplier, lot, process, received_date, sheet_key FROM roastery_green_samples').all<any>()).results;
+  const { isNew, byHand } = uploadNew(rows.map((x) => ({ ...x.s, sheet_date: x.sheet_date })), stored);
+  const fresh = rows.filter((_, i) => isNew[i]);
+  // A sample entered by hand that the sheet also has takes the row's sheetKey, so editing it later keeps it matched.
+  const claim = byHand.map((m) =>
+    c.env.DB.prepare('UPDATE roastery_green_samples SET sheet_key = ? WHERE id = ? AND sheet_key IS NULL').bind(rows[m.row].key, stored[m.sample].id),
+  );
+  const done = fresh.length || claim.length ? await c.env.DB.batch<{ id: number }>([...fresh.map((x) => insertSample(c, x.s, x.key)), ...claim]) : [];
+  const ids = done.slice(0, fresh.length).map((r) => r.results[0]?.id);
+  // Short details per sample, so a large upload still fits in one audit row.
+  await log(c, 'import', 'green bean samples', null, {
+    file: text(b.file, 200),
+    added: fresh.length,
+    skipped: rows.length - fresh.length,
+    linked_to_hand_entered: byHand.map((m) => stored[m.sample].id),
+    samples: fresh.map((x, i) => [ids[i], x.s.origin, x.s.supplier, x.s.lot, x.s.received_date, x.s.result, x.s.cupping_score]),
+  });
   return c.json({ added: fresh.length, skipped: rows.length - fresh.length });
 });
 
