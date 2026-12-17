@@ -22,8 +22,8 @@ const ready = computed(() => !!data.value && loaded.value === day.value);
 // Inputs start as strings so an empty box stays empty instead of turning into 0. Number boxes hand back numbers once
 // typed in, so comparisons go through norm(), which treats 8 and "8" as the same.
 type Num = string | number;
-// A saved batch keeps the minutes and staff it was saved with. A new batch (fresh) takes the machine's standard:
-// staff when the row is added, minutes whenever its box is left empty. Staff is not typed on the row.
+// A saved batch keeps the minutes and staff it was saved with. A new batch (fresh) takes the machine's current
+// standard until it is saved: its staff, and its minutes when the box is left empty. Staff is not typed on the row.
 interface RowDraft { bean: string; green_kg: Num; roasted_kg: Num; minutes: Num; staff: number | null; fresh: boolean; rejected: boolean; note: string }
 interface MachineDraft { planned_hours: Num; running_hours: Num; downtime_hours: Num; downtime_reason: string; batches: RowDraft[]; updated_at: string | null }
 const s = (v: number | null | undefined) => (v == null ? '' : String(v));
@@ -81,15 +81,17 @@ function addBatch(id: number, repeat = false) {
   const m = data.value!.machines.find((x) => x.id === id);
   const list = drafts.value[id].batches;
   const last = list[list.length - 1];
-  // Repeat copies the last batch's time and staff together, so a batch never mixes an old basis with a new one.
+  // A repeat is a new batch on today's standard: it copies minutes typed on an unsaved row, never a saved batch's basis.
   list.push(
     repeat && last
-      ? { ...last, roasted_kg: '', fresh: true, rejected: false, note: '' }
-      : { bean: '', green_kg: '', roasted_kg: '', minutes: '', staff: m?.staff ?? null, fresh: true, rejected: false, note: '' },
+      ? { ...last, minutes: last.fresh ? last.minutes : '', staff: null, roasted_kg: '', fresh: true, rejected: false, note: '' }
+      : { bean: '', green_kg: '', roasted_kg: '', minutes: '', staff: null, fresh: true, rejected: false, note: '' },
   );
 }
 /** The minutes a row is saved with: typed, else the machine's standard for a new batch, else empty. */
 const rowMinutes = (m: RoastMachine | undefined, b: RowDraft) => n(b.minutes) ?? (b.fresh ? m?.minutes_per_batch ?? null : null);
+/** The staff a row is saved with: the machine's current standard for a new batch, else what the batch was saved with. */
+const rowStaff = (m: RoastMachine | undefined, b: RowDraft) => (b.fresh ? m?.staff ?? null : b.staff);
 // Rows left completely empty are not batches: they are dropped on save and left out of the figures.
 const filled = (b: RowDraft) => !!(b.bean.trim() || String(b.green_kg) !== '' || String(b.roasted_kg) !== '' || b.note.trim());
 const loss = (r: RowDraft) => {
@@ -98,7 +100,7 @@ const loss = (r: RowDraft) => {
   return g && o != null ? ((g - o) / g) * 100 : null;
 };
 
-const toBatch = (m: RoastMachine | undefined, machine_id: number, b: RowDraft) => ({ date: day.value, machine_id, bean: b.bean, green_kg: n(b.green_kg), roasted_kg: n(b.roasted_kg), minutes: rowMinutes(m, b), staff: b.staff, rejected: b.rejected ? 1 : 0 });
+const toBatch = (m: RoastMachine | undefined, machine_id: number, b: RowDraft) => ({ date: day.value, machine_id, bean: b.bean, green_kg: n(b.green_kg), roasted_kg: n(b.roasted_kg), minutes: rowMinutes(m, b), staff: rowStaff(m, b), rejected: b.rejected ? 1 : 0 });
 const rates = (m: RoastMachine, b: RowDraft) => batchRates(toBatch(m, m.id, b));
 const one = (v: number | null) => (v == null ? '' : fmt(v, 1));
 
@@ -141,7 +143,7 @@ async function save() {
           updated_at: dr.updated_at,
           batches: dr.batches
             .filter(filled)
-            .map((b) => ({ bean: b.bean, green_kg: n(b.green_kg), roasted_kg: n(b.roasted_kg), minutes: rowMinutes(m, b), staff: b.staff, rejected: b.rejected, note: b.note })),
+            .map((b) => ({ bean: b.bean, green_kg: n(b.green_kg), roasted_kg: n(b.roasted_kg), minutes: rowMinutes(m, b), staff: rowStaff(m, b), rejected: b.rejected, note: b.note })),
         },
       });
       // A later failure must not resend this machine with a stale stamp.

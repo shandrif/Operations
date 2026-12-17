@@ -58,10 +58,15 @@ describe('summarise', () => {
     // saved without minutes or staff: blank, even though the machine now has a standard
     expect(batchRates({ ...b(1, 'A', 70, 60), minutes: null, staff: null })).toEqual({ minutes: null, staff: null, kg_per_machine_hour: null, kg_per_labour_hour: null });
     const changed = summarise([{ ...machines[0], minutes_per_batch: 10, staff: 5 }], [], [b(1, 'A', 70, 60)]);
-    expect(changed.total.kg_per_machine_hour).toBeCloseTo(180); // the batch's 20 minutes, not the new 10
     const t = summarise(machines, [], [own, b(1, 'A', 70, 60)]);
     expect(t.total.kg_per_machine_hour).toBeCloseTo(120 / (35 / 60));
     expect(t.total.kg_per_labour_hour).toBeCloseTo(120 / (0.75 + 2 / 3));
+    expect(changed.total.kg_per_machine_hour).toBeCloseTo(180); // the batch's 20 minutes, not the new 10
+  });
+  it('capacity used: 0% for a planned day with no batches, and skips a day with a batch that has no time', () => {
+    const planned = (date: string): MachineDay => ({ date, machine_id: 1, planned_hours: 8, running_hours: null, downtime_hours: null });
+    const t = summarise(machines, [planned('2026-12-13'), planned('2026-12-14')], [{ ...b(1, 'A', 70, 60, 0, '2026-12-14'), minutes: null }]);
+    expect(t.machines[0].utilisation_pct).toBe(0); // the 13th: planned, nothing roasted; the 14th is left out
   });
   it('loss uses only batches with both weights', () => {
     const t = summarise(machines, [], [b(1, 'A', 100, 85), b(1, 'A', null, 50), b(1, 'A', 70, null)]);

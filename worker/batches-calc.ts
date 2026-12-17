@@ -39,7 +39,7 @@ export interface Kpis {
   kg_per_machine_hour: number | null;
   /** Roasted kg per labour hour (hours of roasting time times staff). */
   kg_per_labour_hour: number | null;
-  /** Roasting time (each batch's minutes) against planned hours, over days with planned hours. */
+  /** Roasting time (each batch's minutes) against planned hours, over machine-days with planned hours whose batches all have minutes. */
   utilisation_pct: number | null;
   /** Average green kg per batch against the machine's batch capacity. */
   fill_pct: number | null;
@@ -96,9 +96,13 @@ function kpis(machineList: Machine[], days: MachineDay[], batches: Batch[]): Kpi
     k.running_hours += running;
     k.planned_hours += planned;
     k.downtime_hours = mDays.reduce((s, d) => add(s, d.downtime_hours), k.downtime_hours);
-    const plannedDays = new Set(mDays.filter((d) => d.planned_hours).map((d) => d.date));
-    plannedHours += planned;
-    roastingOnPlanned += mBatches.filter((b) => plannedDays.has(b.date)).reduce((s, b) => add(s, b.minutes), 0) / 60;
+    for (const d of mDays) {
+      if (!d.planned_hours) continue;
+      const dayBatches = mBatches.filter((b) => b.date === d.date);
+      if (dayBatches.some((b) => b.minutes == null)) continue; // a batch without a time would read as idle
+      plannedHours += d.planned_hours;
+      roastingOnPlanned += dayBatches.reduce((s, b) => s + b.minutes!, 0) / 60;
+    }
     if (m.batch_capacity_kg) {
       const weighed = mBatches.filter((b) => b.green_kg != null);
       capacityKg += m.batch_capacity_kg * weighed.length;
@@ -112,7 +116,7 @@ function kpis(machineList: Machine[], days: MachineDay[], batches: Batch[]): Kpi
     labour_hours: labourHours,
     kg_per_machine_hour: per(kgWithHours, batchHours),
     kg_per_labour_hour: per(kgWithLabour, labourHours),
-    utilisation_pct: roastingOnPlanned > 0 ? pct(roastingOnPlanned, plannedHours) : null,
+    utilisation_pct: pct(roastingOnPlanned, plannedHours),
     fill_pct: pct(greenWithCapacity, capacityKg),
   };
 }
