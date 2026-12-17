@@ -12,7 +12,10 @@ import type { B2BData } from './types';
 
 const thisMonth = todayLocal().slice(0, 7);
 const month = ref(thisMonth);
-const { data, error, reload } = useLoad(() => api<B2BData>(`/roastery/b2b?month=${month.value}`), [month]);
+const load = useLoad(() => api<B2BData>(`/roastery/b2b?month=${month.value}`), [month]);
+const { error, reload } = load;
+// Only the month on screen: while another month loads (or fails to), nothing of the last month shows or can be saved.
+const data = computed(() => (load.data.value?.month === month.value ? load.data.value : null));
 
 // What is typed in each Sold box, by product id ('' = not entered). Reset whenever the month's data arrives.
 const typed = ref<Record<number, string | number>>({});
@@ -25,10 +28,11 @@ const value = (id: number) => {
   const v = typed.value[id];
   return v === undefined || String(v).trim() === '' ? null : Number(v);
 };
+// Sold as on screen: what is typed where something was typed (an emptied box counts as no sales), else what is saved.
 const soldNow = computed(() => {
   const out: Record<number, number> = {};
-  for (const id of Object.keys(typed.value).map(Number)) {
-    const v = value(id);
+  for (const id of new Set([...Object.keys(saved.value), ...Object.keys(typed.value)].map(Number))) {
+    const v = id in typed.value ? value(id) : saved.value[id];
     if (v != null && Number.isFinite(v)) out[id] = v;
   }
   return out;
@@ -36,7 +40,7 @@ const soldNow = computed(() => {
 
 const produced = computed(() => Object.fromEntries((data.value?.produced ?? []).map((p) => [p.product_id, p.quantity])) as Record<number, number>);
 // Rows use what is typed, so the difference updates as you type; items with saved sales stay even if no longer B2B.
-const rows = computed(() => b2bRows(data.value?.products ?? [], produced.value, { ...saved.value, ...soldNow.value }).filter((r) => r.product.b2b || saved.value[r.product.id] != null));
+const rows = computed(() => b2bRows(data.value?.products ?? [], produced.value, soldNow.value).filter((r) => r.product.b2b || saved.value[r.product.id] != null));
 const totals = computed(() => b2bTotals(rows.value));
 const hasB2B = computed(() => (data.value?.products ?? []).some((p) => p.b2b));
 
@@ -68,6 +72,7 @@ function go(n: number) {
   if (changed.value.length && !confirm('Leave this month without saving the sales you typed?')) return;
   note.value = null;
   saveError.value = null;
+  typed.value = {};
   month.value = shiftMonth(month.value, n);
 }
 const unit = (u: string) => (u === 'pcs' ? 'pcs' : u);
@@ -83,7 +88,7 @@ const signed = (n: number) => (n > 0 ? `+${fmt(n, n % 1 ? 1 : 0)}` : fmt(n, n % 
       <h2 class="w-40 text-center text-[17px] font-semibold">{{ fmtMonth(month) }}</h2>
       <button class="btn btn-quiet btn-icon" aria-label="Next month" :disabled="future || month === thisMonth" @click="go(1)"><ChevronRight :size="16" :stroke-width="1.5" /></button>
     </div>
-    <button v-if="rows.length" class="btn" :disabled="busy || !changed.length || invalid" @click="save">{{ busy ? 'Saving…' : changed.length ? `Save sales (${changed.length})` : 'Saved' }}</button>
+    <button v-if="data && rows.length" class="btn" :disabled="busy || !changed.length || invalid" @click="save">{{ busy ? 'Saving…' : changed.length ? `Save sales (${changed.length})` : 'Saved' }}</button>
   </div>
   <p v-if="note && !changed.length" class="notice">{{ note }}</p>
   <ErrorBox :error="saveError" />

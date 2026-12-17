@@ -15,15 +15,14 @@ export function b2bRows<P extends B2BProduct>(products: P[], produced: Record<nu
     });
 }
 
-/** Totals per unit (kg, pieces and litres are not added together). The difference counts only items with sales entered. */
+/** Totals per unit (kg, pieces and litres are not added together). The difference is total produced minus total sold. */
 export function b2bTotals(rows: B2BRow[]) {
   const by = new Map<string, { unit: string; produced: number; sold: number; difference: number }>();
   for (const r of rows) {
     const t = by.get(r.product.unit) ?? { unit: r.product.unit, produced: 0, sold: 0, difference: 0 };
     t.produced += r.produced;
     t.sold += r.sold ?? 0;
-    t.difference += r.difference ?? 0;
     by.set(r.product.unit, t);
   }
-  return [...by.values()];
+  return [...by.values()].map((t) => ({ ...t, difference: t.produced - t.sold }));
 }

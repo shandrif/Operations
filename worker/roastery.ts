@@ -1089,6 +1089,7 @@ r.put('/b2b/:month', async (c) => {
     if (!ids.has(id)) fail(400, 'Unknown product.');
     return { product_id: id, quantity: num(x.quantity, 'Sold') };
   });
+  if (new Set(rows.map((x) => x.product_id)).size !== rows.length) fail(400, 'Each product can be sent once.');
   const before = (await c.env.DB.prepare('SELECT product_id, quantity FROM roastery_b2b_sales WHERE month = ?').bind(month).all<{ product_id: number; quantity: number }>()).results;
   const was = new Map(before.map((x) => [x.product_id, x.quantity]));
   const changes = rows.filter((x) => (was.get(x.product_id) ?? null) !== x.quantity);

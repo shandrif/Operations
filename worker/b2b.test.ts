@@ -21,10 +21,10 @@ describe('b2bRows', () => {
 });
 
 describe('b2bTotals', () => {
-  it('adds up per unit, with the difference only over items whose sales are entered', () => {
+  it('adds up per unit, and the difference is total produced minus total sold', () => {
     const rows = b2bRows([P(1, 'kg'), P(2, 'kg'), P(3, 'pcs')], { 1: 500, 2: 100, 3: 40 }, { 1: 420, 3: 50 });
     expect(b2bTotals(rows)).toEqual([
-      { unit: 'kg', produced: 600, sold: 420, difference: 80 },
+      { unit: 'kg', produced: 600, sold: 420, difference: 180 },
       { unit: 'pcs', produced: 40, sold: 50, difference: -10 },
     ]);
   });
