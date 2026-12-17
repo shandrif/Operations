@@ -39,7 +39,7 @@ const { data, error } = useLoad(
   () => (period.value.from && period.value.to && period.value.from <= period.value.to ? api<BatchData>(`/roastery/batches?from=${period.value.from}&to=${period.value.to}`) : Promise.resolve(null)),
   [() => period.value.from, () => period.value.to],
 );
-const sum = computed(() => (data.value ? summarise(data.value.machines, data.value.machine_days, data.value.batches, data.value.labour) : null));
+const sum = computed(() => (data.value ? summarise(data.value.machines, data.value.machine_days, data.value.batches) : null));
 // Machines that are active or did something in the period.
 const machineRows = computed(() => {
   const active = new Set((data.value?.machines ?? []).filter((m) => m.active).map((m) => m.id));
@@ -72,8 +72,8 @@ const one = (v: number | null) => fmt(v, 1);
   <template v-if="sum">
     <div class="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-3">
       <StatCard label="Roasted" :value="sum.total.roasted_kg" :decimals="0" unit="kg" :detail="`${fmt(sum.total.batches)} batches, ${fmt(sum.total.green_kg, 0)} kg green in`" />
-      <StatCard label="Kg per machine hour" :value="sum.total.kg_per_machine_hour" :decimals="1" :detail="`${fmt(sum.total.running_hours, 1)} running hours`" />
-      <StatCard label="Kg per labour hour" :value="sum.total.kg_per_labour_hour" :decimals="1" :detail="`${fmt(sum.total.labour_hours, 1)} labour hours`" />
+      <StatCard label="Kg per machine hour" :value="sum.total.kg_per_machine_hour" :decimals="1" :detail="`${fmt(sum.total.batch_hours, 1)} hours of roasting`" />
+      <StatCard label="Kg per labour hour" :value="sum.total.kg_per_labour_hour" :decimals="1" :detail="`${fmt(sum.total.labour_hours, 1)} labour hours (roasting time × staff)`" />
       <StatCard label="Capacity used" :value="sum.total.utilisation_pct" :decimals="0" unit="%" :detail="`${fmt(sum.total.planned_hours, 1)} planned hours`" />
       <StatCard label="Roast loss" :value="sum.total.loss_pct" :decimals="1" unit="%" detail="Green weight lost in roasting" />
       <StatCard label="Rejected batches" :value="sum.total.rejected" :detail="sum.total.batches ? `${fmt((sum.total.rejected / sum.total.batches) * 100, 1)}% of batches` : 'No batches'" />
@@ -85,14 +85,14 @@ const one = (v: number | null) => fmt(v, 1);
         <thead>
           <tr>
             <th>Machine</th><th class="num">Batches</th><th class="num">Rejected</th><th class="num">Green kg</th><th class="num">Roasted kg</th><th class="num">Loss</th>
-            <th class="num">Running h</th><th class="num">Downtime h</th><th class="num">Kg per hour</th><th class="num">Capacity used</th><th class="num">Batch fill</th>
+            <th class="num">Running h</th><th class="num">Downtime h</th><th class="num">Kg / machine h</th><th class="num">Kg / labour h</th><th class="num">Capacity used</th><th class="num">Batch fill</th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="m in machineRows" :key="m.machine_id">
             <td>{{ m.name }}</td><td class="num">{{ fmt(m.batches) }}</td><td class="num">{{ fmt(m.rejected) }}</td><td class="num">{{ fmt(m.green_kg, 1) }}</td>
             <td class="num font-medium">{{ fmt(m.roasted_kg, 1) }}</td><td class="num">{{ m.loss_pct == null ? '—' : `${fmt(m.loss_pct, 1)}%` }}</td>
-            <td class="num">{{ one(m.running_hours) }}</td><td class="num">{{ one(m.downtime_hours) }}</td><td class="num">{{ one(m.kg_per_machine_hour) }}</td>
+            <td class="num">{{ one(m.running_hours) }}</td><td class="num">{{ one(m.downtime_hours) }}</td><td class="num">{{ one(m.kg_per_machine_hour) }}</td><td class="num">{{ one(m.kg_per_labour_hour) }}</td>
             <td class="num">{{ pct(m.utilisation_pct) }}</td><td class="num">{{ pct(m.fill_pct) }}</td>
           </tr>
         </tbody>
@@ -101,7 +101,7 @@ const one = (v: number | null) => fmt(v, 1);
             <td class="border-t border-line-strong">Total</td><td class="num border-t border-line-strong">{{ fmt(sum.total.batches) }}</td><td class="num border-t border-line-strong">{{ fmt(sum.total.rejected) }}</td>
             <td class="num border-t border-line-strong">{{ fmt(sum.total.green_kg, 1) }}</td><td class="num border-t border-line-strong">{{ fmt(sum.total.roasted_kg, 1) }}</td>
             <td class="num border-t border-line-strong">{{ sum.total.loss_pct == null ? '—' : `${fmt(sum.total.loss_pct, 1)}%` }}</td><td class="num border-t border-line-strong">{{ one(sum.total.running_hours) }}</td>
-            <td class="num border-t border-line-strong">{{ one(sum.total.downtime_hours) }}</td><td class="num border-t border-line-strong">{{ one(sum.total.kg_per_machine_hour) }}</td>
+            <td class="num border-t border-line-strong">{{ one(sum.total.downtime_hours) }}</td><td class="num border-t border-line-strong">{{ one(sum.total.kg_per_machine_hour) }}</td><td class="num border-t border-line-strong">{{ one(sum.total.kg_per_labour_hour) }}</td>
             <td class="num border-t border-line-strong">{{ pct(sum.total.utilisation_pct) }}</td><td class="num border-t border-line-strong">{{ pct(sum.total.fill_pct) }}</td>
           </tr>
         </tfoot>
@@ -150,7 +150,8 @@ const one = (v: number | null) => fmt(v, 1);
     </div>
 
     <p class="mt-4 text-[13px] text-ink-3">
-      Per-hour figures only count days where those hours were entered. Capacity used is batches against rated batches an hour times planned hours.
+      Kg per machine hour is roasted kg over roasting time (each batch's minutes). Kg per labour hour is roasted kg over roasting time times staff.
+      Each counts only batches with a roasted weight and those inputs. Capacity used is batches against what the planned hours allow at the machine's minutes a batch.
       Batch fill is green kg against the machine's batch capacity. A figure shows a dash until its inputs are entered.
     </p>
   </template>

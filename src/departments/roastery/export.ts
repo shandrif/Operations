@@ -5,7 +5,7 @@ import type { ExportColumn, ExportSheet } from '@/excel';
 import { addDays, fmtDay, fmtMonth, shiftMonth, todayLocal, weekLabel, weekday } from '@/format';
 import { activitySheet } from '@/activity';
 import { defaultTitle, updateRows, type FactoryUpdate } from '../../../worker/factory-update';
-import { summarise } from '../../../worker/batches-calc';
+import { batchRates, summarise } from '../../../worker/batches-calc';
 import { maturingLots, maturingStock, producedAfter } from '../../../worker/maturing';
 import { restDays } from '../../../worker/packaging';
 import { downtimeHours, jobStatus } from '../../../worker/maintenance';
@@ -102,20 +102,17 @@ async function updatesSheet(from: string, to: string): Promise<ExportSheet> {
   };
 }
 
-/** Roasting batches within [from, to]: every batch, each machine's hours and labour by day, and the KPIs. */
+/** Roasting batches within [from, to]: every batch with its kg per machine and labour hour, each machine's hours by day, and the KPIs. */
 async function batchSheets(from: string, to: string): Promise<ExportSheet[]> {
   const d = await api<BatchData>(`/roastery/batches?from=${from}&to=${to}`);
   const name = new Map(d.machines.map((m) => [m.id, m.name]));
+  const machine = new Map(d.machines.map((m) => [m.id, m]));
+  const rate = (x: (typeof d.batches)[number]) => batchRates(x, machine.get(x.machine_id));
   const date = (x: { date: string }) => new Date(`${x.date}T00:00:00`);
   const r1 = (v: number | null) => (v == null ? null : Math.round(v * 10) / 10);
   const kg = '#,##0.0';
-  const sum = summarise(d.machines, d.machine_days, d.batches, d.labour);
-  const days = [...new Set([...d.machine_days.map((x) => x.date), ...d.labour.map((x) => x.date)])].sort();
-  const hourRows = days.flatMap((day) => {
-    const l = d.labour.find((x) => x.date === day);
-    const md = d.machine_days.filter((x) => x.date === day);
-    return (md.length ? md : [null]).map((x, i) => ({ date: day, machine: x ? name.get(x.machine_id) ?? '' : '', ...x, people: i ? null : l?.people ?? null, labour_hours: i ? null : l?.labour_hours ?? null, labour_note: i ? '' : l?.note ?? '' }));
-  });
+  const sum = summarise(d.machines, d.machine_days, d.batches);
+  const hourRows = d.machine_days.map((x) => ({ ...x, machine: name.get(x.machine_id) ?? '' }));
   const kpiRow = (label: string, k: (typeof sum.machines)[number] | typeof sum.total) => ({ label, ...k });
   return [
     {
@@ -130,6 +127,10 @@ async function batchSheets(from: string, to: string): Promise<ExportSheet[]> {
         { header: 'Roasted kg', value: (x) => x.roasted_kg, format: kg, width: 11 },
         { header: 'Loss %', value: (x) => (x.green_kg && x.roasted_kg != null ? r1(((x.green_kg - x.roasted_kg) / x.green_kg) * 100) : null), format: '0.0', width: 9 },
         { header: 'Rejected', value: (x) => (x.rejected ? 'Yes' : ''), width: 9 },
+        { header: 'Minutes', value: (x) => rate(x).minutes, format: '0.#', width: 9 },
+        { header: 'Staff', value: (x) => rate(x).staff, width: 7 },
+        { header: 'Kg per machine hour', value: (x) => r1(rate(x).kg_per_machine_hour), format: '0.0', width: 18 },
+        { header: 'Kg per labour hour', value: (x) => r1(rate(x).kg_per_labour_hour), format: '0.0', width: 17 },
         { header: 'Note', value: (x) => x.note, width: 30 },
       ],
     },
@@ -139,13 +140,10 @@ async function batchSheets(from: string, to: string): Promise<ExportSheet[]> {
       columns: [
         { header: 'Date', value: date, format: 'dd-mmm-yyyy', width: 13 },
         { header: 'Machine', value: (x) => x.machine, width: 16 },
-        { header: 'Planned h', value: (x) => x.planned_hours ?? null, format: '0.0', width: 10 },
-        { header: 'Running h', value: (x) => x.running_hours ?? null, format: '0.0', width: 10 },
-        { header: 'Downtime h', value: (x) => x.downtime_hours ?? null, format: '0.0', width: 11 },
-        { header: 'Downtime reason', value: (x) => x.downtime_reason ?? '', width: 30 },
-        { header: 'People', value: (x) => x.people, width: 8 },
-        { header: 'Labour h', value: (x) => x.labour_hours, format: '0.0', width: 10 },
-        { header: 'Labour note', value: (x) => x.labour_note, width: 24 },
+        { header: 'Planned h', value: (x) => x.planned_hours, format: '0.0', width: 10 },
+        { header: 'Running h', value: (x) => x.running_hours, format: '0.0', width: 10 },
+        { header: 'Downtime h', value: (x) => x.downtime_hours, format: '0.0', width: 11 },
+        { header: 'Downtime reason', value: (x) => x.downtime_reason, width: 30 },
       ],
     },
     {
@@ -160,8 +158,10 @@ async function batchSheets(from: string, to: string): Promise<ExportSheet[]> {
         { header: 'Loss %', value: (x) => r1(x.loss_pct), format: '0.0', width: 9 },
         { header: 'Running h', value: (x) => r1(x.running_hours), format: '0.0', width: 10 },
         { header: 'Downtime h', value: (x) => r1(x.downtime_hours), format: '0.0', width: 11 },
+        { header: 'Roasting h', value: (x) => r1(x.batch_hours), format: '0.0', width: 11 },
+        { header: 'Labour h', value: (x) => r1(x.labour_hours), format: '0.0', width: 10 },
         { header: 'Kg per machine hour', value: (x) => r1(x.kg_per_machine_hour), format: '0.0', width: 18 },
-        { header: 'Kg per labour hour', value: (x) => ('kg_per_labour_hour' in x ? r1(x.kg_per_labour_hour) : null), format: '0.0', width: 17 },
+        { header: 'Kg per labour hour', value: (x) => r1(x.kg_per_labour_hour), format: '0.0', width: 17 },
         { header: 'Capacity used %', value: (x) => r1(x.utilisation_pct), format: '0.0', width: 15 },
         { header: 'Batch fill %', value: (x) => r1(x.fill_pct), format: '0.0', width: 12 },
       ],

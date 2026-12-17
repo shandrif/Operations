@@ -1,10 +1,24 @@
 // Roasting batches: day by day, machine by machine, and the KPIs built from them.
 // Pure functions shared by the API, the screens and the Excel export.
 
-export interface Machine { id: number; name: string; batch_capacity_kg: number | null; batches_per_hour: number | null }
+export interface Machine { id: number; name: string; batch_capacity_kg: number | null; minutes_per_batch: number | null; staff: number | null }
 export interface MachineDay { date: string; machine_id: number; planned_hours: number | null; running_hours: number | null; downtime_hours: number | null }
-export interface Batch { date: string; machine_id: number; bean: string; green_kg: number | null; roasted_kg: number | null; rejected: number }
-export interface LabourDay { date: string; people: number | null; labour_hours: number | null }
+/** minutes and staff are what the batch was saved with; when missing, the machine's standard is used. */
+export interface Batch { date: string; machine_id: number; bean: string; green_kg: number | null; roasted_kg: number | null; rejected: number; minutes?: number | null; staff?: number | null }
+
+/** One batch's time and labour: the batch's own figures, else the machine's standard. Null where unknown. */
+export function batchRates(b: Batch, m: Machine | undefined) {
+  const minutes = b.minutes ?? m?.minutes_per_batch ?? null;
+  const staff = b.staff ?? m?.staff ?? null;
+  const hours = minutes ? minutes / 60 : null;
+  const labour = hours && staff ? hours * staff : null;
+  return {
+    minutes,
+    staff,
+    kg_per_machine_hour: hours && b.roasted_kg != null ? b.roasted_kg / hours : null,
+    kg_per_labour_hour: labour && b.roasted_kg != null ? b.roasted_kg / labour : null,
+  };
+}
 
 export interface Kpis {
   batches: number;
@@ -16,9 +30,15 @@ export interface Kpis {
   downtime_hours: number;
   /** Weight lost in roasting, over batches with both weights. */
   loss_pct: number | null;
-  /** Roasted kg per running hour, over days with running hours entered. */
+  /** Machine time spent roasting: each batch's minutes added up, over batches with a time and a roasted weight. */
+  batch_hours: number;
+  /** Batch hours times the staff on each batch, over batches with staff too. */
+  labour_hours: number;
+  /** Roasted kg per hour of roasting time. */
   kg_per_machine_hour: number | null;
-  /** Batches roasted against the most the planned hours allow (rated batches per hour x planned hours), over days with planned hours. */
+  /** Roasted kg per labour hour (hours of roasting time times staff). */
+  kg_per_labour_hour: number | null;
+  /** Batches roasted against the most the planned hours allow (planned hours over minutes a batch), over days with planned hours. */
   utilisation_pct: number | null;
   /** Average green kg per batch against the machine's batch capacity. */
   fill_pct: number | null;
@@ -26,7 +46,7 @@ export interface Kpis {
 export interface MachineKpis extends Kpis { machine_id: number; name: string }
 export interface Summary {
   machines: MachineKpis[];
-  total: Kpis & { labour_hours: number; people_days: number; kg_per_labour_hour: number | null };
+  total: Kpis;
   beans: { bean: string; batches: number; rejected: number; green_kg: number; roasted_kg: number }[];
   days: { date: string; batches: number; roasted_kg: number; by_machine: Record<number, { batches: number; roasted_kg: number }> }[];
 }
@@ -49,8 +69,21 @@ function kpis(machineList: Machine[], days: MachineDay[], batches: Batch[]): Kpi
     }
   }
   const byId = new Map(machineList.map((m) => [m.id, m]));
-  // Machine hours and capacity only count where the inputs exist, so a missing figure leaves a KPI blank instead of wrong.
+  // Per-hour figures pair each batch's kg with its own time, so a batch without a time adds nothing to either side.
+  let batchHours = 0;
   let kgWithHours = 0;
+  let labourHours = 0;
+  let kgWithLabour = 0;
+  for (const b of batches) {
+    const r = batchRates(b, byId.get(b.machine_id));
+    if (r.kg_per_machine_hour == null) continue;
+    batchHours += r.minutes! / 60;
+    kgWithHours += b.roasted_kg!;
+    if (r.kg_per_labour_hour == null) continue;
+    labourHours += (r.minutes! / 60) * r.staff!;
+    kgWithLabour += b.roasted_kg!;
+  }
+  // Capacity only counts where the inputs exist, so a missing figure leaves a KPI blank instead of wrong.
   let possibleBatches = 0;
   let batchesWithRate = 0;
   let capacityKg = 0;
@@ -63,12 +96,9 @@ function kpis(machineList: Machine[], days: MachineDay[], batches: Batch[]): Kpi
     k.running_hours += running;
     k.planned_hours += planned;
     k.downtime_hours = mDays.reduce((s, d) => add(s, d.downtime_hours), k.downtime_hours);
-    // Per-hour figures pair each day's batches with that day's hours, so a day without hours adds nothing to either side.
-    const runningDays = new Set(mDays.filter((d) => d.running_hours).map((d) => d.date));
     const plannedDays = new Set(mDays.filter((d) => d.planned_hours).map((d) => d.date));
-    kgWithHours += mBatches.filter((b) => runningDays.has(b.date)).reduce((s, b) => add(s, b.roasted_kg), 0);
-    if (byId.get(m.id)?.batches_per_hour && planned > 0) {
-      possibleBatches += m.batches_per_hour! * planned;
+    if (m.minutes_per_batch && planned > 0) {
+      possibleBatches += (planned * 60) / m.minutes_per_batch;
       batchesWithRate += mBatches.filter((b) => plannedDays.has(b.date)).length;
     }
     if (m.batch_capacity_kg) {
@@ -80,22 +110,22 @@ function kpis(machineList: Machine[], days: MachineDay[], batches: Batch[]): Kpi
   return {
     ...k,
     loss_pct: lossGreen > 0 ? ((lossGreen - lossRoasted) / lossGreen) * 100 : null,
-    kg_per_machine_hour: per(kgWithHours, k.running_hours),
+    batch_hours: batchHours,
+    labour_hours: labourHours,
+    kg_per_machine_hour: per(kgWithHours, batchHours),
+    kg_per_labour_hour: per(kgWithLabour, labourHours),
     utilisation_pct: pct(batchesWithRate, possibleBatches),
     fill_pct: pct(greenWithCapacity, capacityKg),
   };
 }
 
-export function summarise(machines: Machine[], days: MachineDay[], batches: Batch[], labour: LabourDay[]): Summary {
+export function summarise(machines: Machine[], days: MachineDay[], batches: Batch[]): Summary {
   const perMachine = machines.map((m) => ({
     machine_id: m.id,
     name: m.name,
     ...kpis([m], days.filter((d) => d.machine_id === m.id), batches.filter((b) => b.machine_id === m.id)),
   }));
   const total = kpis(machines, days, batches);
-  const labourHours = labour.reduce((s, l) => add(s, l.labour_hours), 0);
-  const labourDays = new Set(labour.filter((l) => l.labour_hours).map((l) => l.date));
-  const kgOnLabourDays = batches.filter((b) => labourDays.has(b.date)).reduce((s, b) => add(s, b.roasted_kg), 0);
 
   const beanMap = new Map<string, Summary['beans'][number]>();
   for (const b of batches) {
@@ -121,7 +151,7 @@ export function summarise(machines: Machine[], days: MachineDay[], batches: Batc
 
   return {
     machines: perMachine,
-    total: { ...total, labour_hours: labourHours, people_days: labour.reduce((s, l) => add(s, l.people), 0), kg_per_labour_hour: per(kgOnLabourDays, labourHours) },
+    total,
     beans: [...beanMap.values()].sort((a, b) => b.roasted_kg - a.roasted_kg || a.bean.localeCompare(b.bean)),
     days: [...dayMap.values()].sort((a, b) => a.date.localeCompare(b.date)),
   };

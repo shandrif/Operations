@@ -1,11 +1,11 @@
 <script setup lang="ts">
-// One day of roasting: each machine's hours and batches, and the day's labour.
+// One day of roasting: each machine's hours and batches, with kg per machine hour and per labour hour for every batch.
 import { computed, ref, watch } from 'vue';
 import { ChevronLeft, ChevronRight, Copy, Plus, Trash2 } from 'lucide-vue-next';
 import { api } from '@/api';
 import { useLoad } from '@/load';
 import { addDays, fmt, fmtDate, todayLocal, weekday } from '@/format';
-import { summarise } from '../../../worker/batches-calc';
+import { batchRates, summarise } from '../../../worker/batches-calc';
 import ErrorBox from '@/components/ErrorBox.vue';
 import StatCard from '@/components/StatCard.vue';
 import type { BatchData, RoastMachine } from './types';
@@ -22,16 +22,15 @@ const ready = computed(() => !!data.value && loaded.value === day.value);
 // Inputs start as strings so an empty box stays empty instead of turning into 0. Number boxes hand back numbers once
 // typed in, so comparisons go through norm(), which treats 8 and "8" as the same.
 type Num = string | number;
-interface RowDraft { bean: string; green_kg: Num; roasted_kg: Num; rejected: boolean; note: string }
+// staff is not typed on the row: it is what the batch was saved with, or empty for a new batch (the machine's standard).
+interface RowDraft { bean: string; green_kg: Num; roasted_kg: Num; minutes: Num; staff: number | null; rejected: boolean; note: string }
 interface MachineDraft { planned_hours: Num; running_hours: Num; downtime_hours: Num; downtime_reason: string; batches: RowDraft[]; updated_at: string | null }
-interface LabourDraft { people: Num; labour_hours: Num; note: string; updated_at: string | null }
 const s = (v: number | null | undefined) => (v == null ? '' : String(v));
 const n = (v: Num) => (v === '' || v == null ? null : Number(v));
 const norm = (v: unknown) => JSON.stringify(v, (_k, x) => (typeof x === 'number' ? String(x) : x));
 
 const drafts = ref<Record<number, MachineDraft>>({});
-const labour = ref<LabourDraft>({ people: '', labour_hours: '', note: '', updated_at: null });
-const original = ref<{ d: Record<number, MachineDraft>; l: LabourDraft } | null>(null);
+const original = ref<{ d: Record<number, MachineDraft> } | null>(null);
 
 // After the machine list changes, the day reloads but keeps what the user has typed on that day.
 let keepFor: string | null = null;
@@ -49,25 +48,21 @@ watch(data, (d) => {
       updated_at: md?.updated_at ?? null,
       batches: d.batches
         .filter((b) => b.machine_id === m.id)
-        .map((b) => ({ bean: b.bean, green_kg: s(b.green_kg), roasted_kg: s(b.roasted_kg), rejected: !!b.rejected, note: b.note })),
+        .map((b) => ({ bean: b.bean, green_kg: s(b.green_kg), roasted_kg: s(b.roasted_kg), minutes: s(b.minutes), staff: b.staff, rejected: !!b.rejected, note: b.note })),
     };
   }
-  const l = d.labour[0];
-  const nextLabour: LabourDraft = { people: s(l?.people), labour_hours: s(l?.labour_hours), note: l?.note ?? '', updated_at: l?.updated_at ?? null };
   const prev = original.value;
   const keep = keepFor !== null && keepFor === d.from && prev && loadedDraftsFor === d.from;
   keepFor = null;
-  original.value = JSON.parse(JSON.stringify({ d: next, l: nextLabour }));
+  original.value = JSON.parse(JSON.stringify({ d: next }));
   // Only what the user actually changed is kept; everything else takes the fresh values and stamps.
   if (keep) {
     for (const [id, dr] of Object.entries(drafts.value)) if (next[Number(id)] && norm(dr) !== norm(prev.d[Number(id)])) next[Number(id)] = dr;
-    if (norm(labour.value) !== norm(prev.l)) Object.assign(nextLabour, { people: labour.value.people, labour_hours: labour.value.labour_hours, note: labour.value.note });
   }
   drafts.value = next;
-  labour.value = nextLabour;
   loadedDraftsFor = d.from;
 });
-const dirty = computed(() => ready.value && !!original.value && norm({ d: drafts.value, l: labour.value }) !== norm(original.value));
+const dirty = computed(() => ready.value && !!original.value && norm({ d: drafts.value }) !== norm(original.value));
 function refresh() {
   keepFor = day.value;
   return reload();
@@ -84,7 +79,7 @@ const machines = computed<RoastMachine[]>(() =>
 function addBatch(id: number, repeat = false) {
   const list = drafts.value[id].batches;
   const last = list[list.length - 1];
-  list.push(repeat && last ? { ...last, roasted_kg: '', rejected: false, note: '' } : { bean: '', green_kg: '', roasted_kg: '', rejected: false, note: '' });
+  list.push(repeat && last ? { ...last, roasted_kg: '', staff: null, rejected: false, note: '' } : { bean: '', green_kg: '', roasted_kg: '', minutes: '', staff: null, rejected: false, note: '' });
 }
 // Rows left completely empty are not batches: they are dropped on save and left out of the figures.
 const filled = (b: RowDraft) => !!(b.bean.trim() || String(b.green_kg) !== '' || String(b.roasted_kg) !== '' || b.note.trim());
@@ -94,6 +89,10 @@ const loss = (r: RowDraft) => {
   return g && o != null ? ((g - o) / g) * 100 : null;
 };
 
+const toBatch = (machine_id: number, b: RowDraft) => ({ date: day.value, machine_id, bean: b.bean, green_kg: n(b.green_kg), roasted_kg: n(b.roasted_kg), minutes: n(b.minutes), staff: b.staff, rejected: b.rejected ? 1 : 0 });
+const rates = (m: RoastMachine, b: RowDraft) => batchRates(toBatch(m.id, b), m);
+const one = (v: number | null) => (v == null ? '' : fmt(v, 1));
+
 // The day's KPIs, worked out live from what is on screen.
 const kpis = computed(() => {
   const ms = data.value?.machines ?? [];
@@ -102,9 +101,8 @@ const kpis = computed(() => {
     ms,
     ms.map((m) => ({ date, machine_id: m.id, planned_hours: n(drafts.value[m.id]?.planned_hours ?? ''), running_hours: n(drafts.value[m.id]?.running_hours ?? ''), downtime_hours: n(drafts.value[m.id]?.downtime_hours ?? '') })),
     ms.flatMap((m) =>
-      (drafts.value[m.id]?.batches ?? []).filter(filled).map((b) => ({ date, machine_id: m.id, bean: b.bean, green_kg: n(b.green_kg), roasted_kg: n(b.roasted_kg), rejected: b.rejected ? 1 : 0 })),
+      (drafts.value[m.id]?.batches ?? []).filter(filled).map((b) => toBatch(m.id, b)),
     ),
-    [{ date, people: n(labour.value.people), labour_hours: n(labour.value.labour_hours) }],
   );
 });
 const machineKpis = (id: number) => kpis.value.machines.find((m) => m.machine_id === id);
@@ -116,7 +114,6 @@ async function save() {
   const d = loaded.value!;
   // Hold on to this day's drafts: nothing that loads meanwhile can swap them for another day's.
   const current = drafts.value;
-  const currentLabour = labour.value;
   busy.value = true;
   saveError.value = null;
   saved.value = false;
@@ -135,17 +132,12 @@ async function save() {
           updated_at: dr.updated_at,
           batches: dr.batches
             .filter(filled)
-            .map((b) => ({ bean: b.bean, green_kg: n(b.green_kg), roasted_kg: n(b.roasted_kg), rejected: b.rejected, note: b.note })),
+            .map((b) => ({ bean: b.bean, green_kg: n(b.green_kg), roasted_kg: n(b.roasted_kg), minutes: n(b.minutes), staff: b.staff, rejected: b.rejected, note: b.note })),
         },
       });
       // A later failure must not resend this machine with a stale stamp.
       dr.updated_at = res.updated_at;
       before.d[m.id] = JSON.parse(JSON.stringify(dr));
-    }
-    if (norm(currentLabour) !== norm(before.l)) {
-      const l = currentLabour;
-      const res = await api<{ updated_at: string }>(`/roastery/labour/${d}`, { method: 'PUT', body: { people: n(l.people), labour_hours: n(l.labour_hours), note: l.note, updated_at: l.updated_at } });
-      l.updated_at = res.updated_at;
     }
     await reload();
     saved.value = true;
@@ -179,9 +171,9 @@ const today = todayLocal();
   <template v-if="ready">
     <div class="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
       <StatCard label="Roasted" :value="kpis.total.roasted_kg" :decimals="1" unit="kg" :detail="`${kpis.total.batches} ${kpis.total.batches === 1 ? 'batch' : 'batches'}${kpis.total.rejected ? `, ${kpis.total.rejected} rejected` : ''}`" />
-      <StatCard label="Kg per machine hour" :value="kpis.total.kg_per_machine_hour" :decimals="1" detail="Roasted kg over running hours" />
-      <StatCard label="Kg per labour hour" :value="kpis.total.kg_per_labour_hour" :decimals="1" detail="Roasted kg over labour hours" />
-      <StatCard label="Capacity used" :value="kpis.total.utilisation_pct" :decimals="0" unit="%" detail="Batches against the rated rate" />
+      <StatCard label="Kg per machine hour" :value="kpis.total.kg_per_machine_hour" :decimals="1" :detail="`${fmt(kpis.total.batch_hours, 1)} hours of roasting`" />
+      <StatCard label="Kg per labour hour" :value="kpis.total.kg_per_labour_hour" :decimals="1" :detail="`${fmt(kpis.total.labour_hours, 1)} labour hours (roasting time × staff)`" />
+      <StatCard label="Capacity used" :value="kpis.total.utilisation_pct" :decimals="0" unit="%" detail="Batches against what the planned hours allow" />
     </div>
 
     <fieldset :disabled="busy" class="m-0 min-w-0 border-0 p-0">
@@ -191,9 +183,8 @@ const today = todayLocal();
       <div class="flex flex-wrap items-baseline justify-between gap-2 border-b border-line px-5 py-4">
         <h3 class="text-[15px] font-semibold">{{ m.name }}</h3>
         <p class="text-[13px] text-ink-3 tabular-nums">
-          <template v-if="m.batch_capacity_kg">{{ fmt(m.batch_capacity_kg, 0) }} kg a batch</template>
-          <template v-if="m.batch_capacity_kg && m.batches_per_hour"> · </template>
-          <template v-if="m.batches_per_hour">{{ fmt(m.batches_per_hour, 1) }} batches an hour</template>
+          <template v-for="(t, i) in [m.batch_capacity_kg ? `${fmt(m.batch_capacity_kg, 0)} kg a batch` : '', m.minutes_per_batch ? `${fmt(m.minutes_per_batch, 0)} min a batch` : '', m.staff ? `${fmt(m.staff, 0)} staff` : ''].filter(Boolean)" :key="t"><template v-if="i"> · </template>{{ t }}</template>
+          <template v-if="!m.minutes_per_batch || !m.staff"><template v-if="m.batch_capacity_kg || m.minutes_per_batch || m.staff"> · </template>Set {{ !m.minutes_per_batch && !m.staff ? 'minutes a batch and staff' : !m.staff ? 'staff' : 'minutes a batch' }} under Machines</template>
         </p>
       </div>
       <div class="grid grid-cols-3 gap-3 px-5 pt-4 sm:grid-cols-[repeat(3,120px)_1fr]">
@@ -204,7 +195,7 @@ const today = todayLocal();
       </div>
 
       <div class="relative overflow-x-auto px-2 pt-2">
-        <table class="table min-w-[760px] text-[13px]">
+        <table class="table min-w-[980px] text-[13px]">
           <thead>
             <tr>
               <th class="w-10 num">#</th>
@@ -212,6 +203,9 @@ const today = todayLocal();
               <th class="w-28 num">Green kg</th>
               <th class="w-28 num">Roasted kg</th>
               <th class="w-20 num">Loss</th>
+              <th class="w-24 num">Minutes</th>
+              <th class="w-24 num">Kg / machine h</th>
+              <th class="w-24 num">Kg / labour h</th>
               <th class="w-20">Rejected</th>
               <th>Note</th>
               <th class="w-10"><span class="sr-only">Remove</span></th>
@@ -224,6 +218,9 @@ const today = todayLocal();
               <td><input v-model="b.green_kg" class="input h-8 min-w-[88px] text-right tabular-nums" type="number" min="0" step="any" inputmode="decimal" :aria-label="`Green kg, batch ${i + 1}`" /></td>
               <td><input v-model="b.roasted_kg" class="input h-8 min-w-[88px] text-right tabular-nums" type="number" min="0" step="any" inputmode="decimal" :aria-label="`Roasted kg, batch ${i + 1}`" /></td>
               <td class="num text-ink-2">{{ loss(b) == null ? '' : `${fmt(loss(b), 1)}%` }}</td>
+              <td><input v-model="b.minutes" class="input h-8 min-w-[72px] text-right tabular-nums" type="number" min="0" max="600" step="any" inputmode="decimal" :placeholder="m.minutes_per_batch ? String(m.minutes_per_batch) : ''" :aria-label="`Minutes, batch ${i + 1}`" /></td>
+              <td class="num">{{ one(rates(m, b).kg_per_machine_hour) }}</td>
+              <td class="num" :title="rates(m, b).staff ? `${fmt(rates(m, b).staff!, 0)} staff` : 'Set staff under Machines'">{{ one(rates(m, b).kg_per_labour_hour) }}</td>
               <td><input v-model="b.rejected" type="checkbox" class="h-4 w-4 accent-ink" :aria-label="`Rejected, batch ${i + 1}`" /></td>
               <td><input v-model="b.note" class="input h-8 min-w-[140px]" maxlength="300" :aria-label="`Note, batch ${i + 1}`" /></td>
               <td>
@@ -231,7 +228,7 @@ const today = todayLocal();
               </td>
             </tr>
             <tr v-if="!drafts[m.id].batches.length">
-              <td colspan="8" class="text-ink-3">No batches on this machine</td>
+              <td colspan="11" class="text-ink-3">No batches on this machine</td>
             </tr>
           </tbody>
         </table>
@@ -241,19 +238,10 @@ const today = todayLocal();
         <button v-if="drafts[m.id].batches.length" class="btn btn-quiet btn-sm" @click="addBatch(m.id, true)"><Copy :size="16" :stroke-width="1.5" />Repeat last batch</button>
         <p v-if="machineKpis(m.id)?.batches" class="ml-auto text-[13px] text-ink-2 tabular-nums">
           {{ machineKpis(m.id)!.batches }} {{ machineKpis(m.id)!.batches === 1 ? 'batch' : 'batches' }} · {{ fmt(machineKpis(m.id)!.roasted_kg, 1) }} kg roasted
-          <template v-if="machineKpis(m.id)!.kg_per_machine_hour != null"> · {{ fmt(machineKpis(m.id)!.kg_per_machine_hour, 1) }} kg an hour</template>
+          <template v-if="machineKpis(m.id)!.kg_per_machine_hour != null"> · {{ fmt(machineKpis(m.id)!.kg_per_machine_hour, 1) }} kg per machine hour</template>
+          <template v-if="machineKpis(m.id)!.kg_per_labour_hour != null"> · {{ fmt(machineKpis(m.id)!.kg_per_labour_hour, 1) }} kg per labour hour</template>
         </p>
       </div>
-    </section>
-
-    <section class="card card-pad mb-4">
-      <h3 class="mb-3 text-[15px] font-semibold">Labour</h3>
-      <div class="grid grid-cols-2 gap-3 sm:grid-cols-[repeat(2,120px)_1fr]">
-        <div class="field mb-0"><label class="label" for="lp">People</label><input id="lp" v-model="labour.people" class="input h-9 text-right tabular-nums" type="number" min="0" step="any" inputmode="decimal" /></div>
-        <div class="field mb-0"><label class="label" for="lh">Labour hours</label><input id="lh" v-model="labour.labour_hours" class="input h-9 text-right tabular-nums" type="number" min="0" step="any" inputmode="decimal" /></div>
-        <div class="field col-span-2 mb-0 sm:col-span-1"><label class="label" for="ln">Note</label><input id="ln" v-model="labour.note" class="input h-9" maxlength="300" placeholder="Optional" /></div>
-      </div>
-      <p class="hint mt-2">Labour hours are everyone's hours added up, for example 4 people for 8 hours is 32</p>
     </section>
 
     </fieldset>

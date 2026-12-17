@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { summarise, type Batch, type LabourDay, type Machine, type MachineDay } from './batches-calc';
+import { batchRates, summarise, type Batch, type Machine, type MachineDay } from './batches-calc';
 
 const machines: Machine[] = [
-  { id: 1, name: 'Loring S70', batch_capacity_kg: 70, batches_per_hour: 3 },
-  { id: 2, name: 'Probat', batch_capacity_kg: 120, batches_per_hour: 2 },
+  { id: 1, name: 'Loring S70', batch_capacity_kg: 70, minutes_per_batch: 20, staff: 2 },
+  { id: 2, name: 'Probat', batch_capacity_kg: 120, minutes_per_batch: 30, staff: null },
 ];
 const b = (machine_id: number, bean: string, green_kg: number | null, roasted_kg: number | null, rejected = 0, date = '2026-12-13'): Batch => ({ date, machine_id, bean, green_kg, roasted_kg, rejected });
 
@@ -13,8 +13,7 @@ describe('summarise', () => {
     { date: '2026-12-13', machine_id: 1, planned_hours: 8, running_hours: 2, downtime_hours: 0 },
     { date: '2026-12-13', machine_id: 2, planned_hours: 8, running_hours: null, downtime_hours: 1 },
   ];
-  const labour: LabourDay[] = [{ date: '2026-12-13', people: 3, labour_hours: 9 }];
-  const s = summarise(machines, days, batches, labour);
+  const s = summarise(machines, days, batches);
 
   it('totals each machine', () => {
     const l = s.machines.find((m) => m.machine_id === 1)!;
@@ -23,37 +22,41 @@ describe('summarise', () => {
     expect(l.green_kg).toBe(200);
     expect(l.roasted_kg).toBe(171);
     expect(l.loss_pct).toBeCloseTo(14.5);
-    expect(l.kg_per_machine_hour).toBeCloseTo(85.5); // 171 kg / 2 running hours
-    expect(l.utilisation_pct).toBeCloseTo(12.5); // 3 batches / (3 per hour x 8 planned hours)
+    expect(l.batch_hours).toBeCloseTo(1); // 3 batches x 20 minutes
+    expect(l.kg_per_machine_hour).toBeCloseTo(171); // 171 kg / 1 hour of roasting
+    expect(l.labour_hours).toBeCloseTo(2); // 1 hour x 2 staff
+    expect(l.kg_per_labour_hour).toBeCloseTo(85.5);
+    expect(l.utilisation_pct).toBeCloseTo(12.5); // 3 batches / (8 planned hours at 20 minutes a batch)
     expect(l.fill_pct).toBeCloseTo((200 / 3 / 70) * 100);
   });
   it('leaves a KPI blank when its inputs are missing, never dividing by zero', () => {
     const p = s.machines.find((m) => m.machine_id === 2)!;
-    expect(p.kg_per_machine_hour).toBeNull(); // no running hours typed
+    expect(p.kg_per_machine_hour).toBeCloseTo(204); // 102 kg in 30 minutes
+    expect(p.kg_per_labour_hour).toBeNull(); // no staff set on the Probat
     expect(p.utilisation_pct).toBeCloseTo(6.25);
-    const empty = summarise([{ id: 3, name: 'New', batch_capacity_kg: null, batches_per_hour: null }], [], [], []);
-    expect(empty.machines[0]).toMatchObject({ batches: 0, roasted_kg: 0, loss_pct: null, kg_per_machine_hour: null, utilisation_pct: null, fill_pct: null });
-    expect(empty.total.kg_per_labour_hour).toBeNull();
+    const empty = summarise([{ id: 3, name: 'New', batch_capacity_kg: null, minutes_per_batch: null, staff: null }], [], [b(3, 'A', 70, 60)]);
+    expect(empty.machines[0]).toMatchObject({ batches: 1, roasted_kg: 60, batch_hours: 0, kg_per_machine_hour: null, kg_per_labour_hour: null, utilisation_pct: null, fill_pct: null });
   });
-  it('totals the whole roastery, with kg per labour hour', () => {
+  it('totals the whole roastery: total kg over total hours, each side only from batches that have the input', () => {
     expect(s.total.batches).toBe(4);
     expect(s.total.roasted_kg).toBe(273);
-    expect(s.total.kg_per_labour_hour).toBeCloseTo(273 / 9);
-    expect(s.total.labour_hours).toBe(9);
-    // whole-roastery kg per machine hour only counts machines with running hours typed
-    expect(s.total.kg_per_machine_hour).toBeCloseTo(171 / 2);
+    expect(s.total.batch_hours).toBeCloseTo(1.5);
+    expect(s.total.kg_per_machine_hour).toBeCloseTo(273 / 1.5);
+    expect(s.total.labour_hours).toBeCloseTo(2); // the Probat batch has no staff, so neither its kg nor its time counts here
+    expect(s.total.kg_per_labour_hour).toBeCloseTo(171 / 2);
     expect(s.total.utilisation_pct).toBeCloseTo((4 / (24 + 16)) * 100);
   });
-  it('per-hour KPIs only count batches on days whose hours were entered', () => {
-    const two = [b(1, 'A', 70, 60, 0, '2026-12-13'), b(1, 'A', 70, 60, 0, '2026-12-14')];
-    const t = summarise(machines, [{ date: '2026-12-13', machine_id: 1, planned_hours: 1, running_hours: 2, downtime_hours: null }], two, [{ date: '2026-12-14', people: 2, labour_hours: 4 }]);
-    expect(t.machines[0].kg_per_machine_hour).toBeCloseTo(30); // only the 13th's 60 kg over its 2 hours
-    expect(t.machines[0].utilisation_pct).toBeCloseTo((1 / 3) * 100); // 1 batch on the 13th / (3 x 1 h)
-    expect(t.total.kg_per_machine_hour).toBeCloseTo(30);
-    expect(t.total.kg_per_labour_hour).toBeCloseTo(15); // only the 14th's 60 kg over its 4 labour hours
+  it("a batch's own minutes and staff win over the machine's standard", () => {
+    const own = { ...b(1, 'A', 70, 60), minutes: 15, staff: 3 };
+    expect(batchRates(own, machines[0])).toEqual({ minutes: 15, staff: 3, kg_per_machine_hour: 240, kg_per_labour_hour: 80 });
+    expect(batchRates(b(1, 'A', 70, 60), machines[0])).toEqual({ minutes: 20, staff: 2, kg_per_machine_hour: 180, kg_per_labour_hour: 90 });
+    expect(batchRates(b(1, 'A', 70, null), machines[0]).kg_per_machine_hour).toBeNull(); // not weighed yet
+    const t = summarise(machines, [], [own, b(1, 'A', 70, 60)]);
+    expect(t.total.kg_per_machine_hour).toBeCloseTo(120 / (35 / 60));
+    expect(t.total.kg_per_labour_hour).toBeCloseTo(120 / (0.75 + 2 / 3));
   });
   it('loss uses only batches with both weights', () => {
-    const t = summarise(machines, [], [b(1, 'A', 100, 85), b(1, 'A', null, 50), b(1, 'A', 70, null)], []);
+    const t = summarise(machines, [], [b(1, 'A', 100, 85), b(1, 'A', null, 50), b(1, 'A', 70, null)]);
     expect(t.machines[0].loss_pct).toBeCloseTo(15);
   });
   it('totals each bean type, most roasted first, and each day', () => {
