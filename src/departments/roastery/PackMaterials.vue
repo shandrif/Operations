@@ -23,9 +23,8 @@ const rows = computed(() => {
 });
 const low = (r: (typeof rows.value)[number]) => r.stock < 0 || (r.low_level != null && r.stock <= r.low_level);
 const materialName = (id: number) => data.value?.materials.find((m) => m.id === id)?.name ?? '';
-const today = todayLocal();
 const versionsOf = (productId: number) => [...new Set((data.value?.recipe ?? []).filter((r) => r.product_id === productId).map((r) => r.from_date))].sort();
-const recipeText = (productId: number, on = today) =>
+const recipeText = (productId: number, on = todayLocal()) =>
   (recipeOn(data.value?.recipe ?? [], productId, on)?.rows ?? [])
     .map((r) => `${fmt(r.per_unit, r.per_unit % 1 ? 3 : 0)} × ${materialName(r.material_id)}`)
     .join(', ');
@@ -64,10 +63,11 @@ const saveMaterial = () =>
   }, () => (material.value = null));
 
 // ---------- received / count ----------
-const move = ref<{ material: PackMaterial; kind: 'received' | 'count'; date: string; quantity: string | number; note: string } | null>(null);
+const move = ref<{ material: PackMaterial; kind: 'received' | 'count'; date: string; max: string; quantity: string | number; note: string } | null>(null);
 function openMove(m: PackMaterial, kind: 'received' | 'count') {
   formError.value = null;
-  move.value = { material: m, kind, date: todayLocal(), quantity: '', note: '' };
+  const today = todayLocal(); // read on each open, so a page left open overnight still gets the right day
+  move.value = { material: m, kind, date: today, max: today, quantity: '', note: '' };
 }
 const saveMove = () =>
   run(async () => {
@@ -84,21 +84,28 @@ const removeMove = (id: number) => {
 };
 
 // ---------- recipe ----------
-const recipe = ref<{ product: Product; from: string; values: Record<number, string | number> } | null>(null);
+const recipe = ref<{ product: Product; from: string; values: Record<number, string | number>; loaded: string } | null>(null);
+const normValues = (v: Record<number, string | number>) => JSON.stringify(Object.entries(v).filter(([, x]) => x !== '' && x != null).map(([k, x]) => [k, String(x)]));
 // The amounts shown are the version in force on the chosen date; saving makes them the version from that date on.
 function valuesOn(productId: number, on: string) {
   const values: Record<number, string | number> = {};
   for (const r of recipeOn(data.value?.recipe ?? [], productId, on)?.rows ?? []) values[r.material_id] = r.per_unit;
   return values;
 }
-function openRecipe(p: Product, from = today) {
+function openRecipe(p: Product) {
   formError.value = null;
-  recipe.value = { product: p, from, values: valuesOn(p.id, from) };
+  const from = todayLocal();
+  const values = valuesOn(p.id, from);
+  recipe.value = { product: p, from, values, loaded: normValues(values) };
 }
+// A new date shows that date's amounts, unless amounts were already typed: those are kept for the new date.
 function changeFrom(v: string) {
-  if (!recipe.value || !v) return;
-  recipe.value.from = v;
-  recipe.value.values = valuesOn(recipe.value.product.id, v);
+  const r = recipe.value;
+  if (!r || !v) return;
+  r.from = v;
+  if (normValues(r.values) !== r.loaded) return;
+  r.values = valuesOn(r.product.id, v);
+  r.loaded = normValues(r.values);
 }
 const recipeMaterials = computed(() => (data.value?.materials ?? []).filter((m) => m.active || recipe.value?.values[m.id]));
 const recipeVersions = computed(() => (recipe.value ? versionsOf(recipe.value.product.id) : []));
@@ -160,7 +167,7 @@ const hiddenCount = computed(() => (data.value?.materials ?? []).filter((m) => !
             <td>{{ shortName(p.name) }}<p class="code">{{ p.code }}</p></td>
             <td :class="recipeText(p.id) ? '' : 'text-ink-3'">
               {{ recipeText(p.id) || 'Not set' }}
-              <p v-if="versionsOf(p.id).length > 1" class="text-ink-3">Since {{ fmtDate(recipeOn(data.recipe, p.id, today)!.from_date) }} · {{ versionsOf(p.id).length }} versions</p>
+              <p v-if="versionsOf(p.id).length > 1" class="text-ink-3">Since {{ fmtDate(recipeOn(data.recipe, p.id, todayLocal())!.from_date) }} · {{ versionsOf(p.id).length }} versions</p>
             </td>
             <td class="w-20 text-right"><button class="btn btn-quiet btn-sm" :disabled="!data.materials.length" @click="openRecipe(p)">Edit</button></td>
           </tr>
@@ -190,7 +197,7 @@ const hiddenCount = computed(() => (data.value?.materials ?? []).filter((m) => !
     <form @submit.prevent="saveMove">
       <ErrorBox :error="formError" />
       <div class="grid grid-cols-2 gap-3">
-        <div class="field"><label class="label" for="vd">Date</label><input id="vd" v-model="move.date" class="input" type="date" :max="today" required /></div>
+        <div class="field"><label class="label" for="vd">Date</label><input id="vd" v-model="move.date" class="input" type="date" :max="move.max" required /></div>
         <div class="field">
           <label class="label" for="vq">{{ move.kind === 'received' ? 'Quantity received' : 'Quantity counted' }} ({{ move.material.unit }})</label>
           <input id="vq" v-model="move.quantity" class="input text-right tabular-nums" type="number" min="0" step="any" required />
