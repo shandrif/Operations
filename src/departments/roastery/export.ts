@@ -302,7 +302,7 @@ async function overtimeSheet(from: string, to: string): Promise<ExportSheet> {
       { header: 'Name', value: (l) => l.name, width: 24 },
       { header: 'Employee ID', value: (l) => l.employee_id, width: 14 },
       { header: 'Date', value: (l) => new Date(`${l.date}T00:00:00`), format: 'dd-mmm-yyyy', width: 13 },
-      { header: 'Hours', value: (l) => l.hours, format: '0.##', width: 8 },
+      { header: 'Hours', value: (l) => l.hours, format: (l) => (Number.isInteger(l.hours) ? '0' : '0.0#'), width: 8 },
       { header: 'Reason', value: (l) => l.reason, width: 44 },
     ],
   };
@@ -317,9 +317,9 @@ async function gasSheet(from: string, to: string): Promise<ExportSheet> {
     rows,
     columns: [
       { header: 'Date', value: (r) => new Date(`${r.date}T00:00:00`), format: 'dd-mmm-yyyy', width: 13 },
-      { header: 'Available', value: (r) => r.amount, format: '#,##0.##', width: 12 },
+      { header: 'Available', value: (r) => r.amount, format: (r) => (Number.isInteger(r.amount) ? '#,##0' : '#,##0.0##'), width: 12 },
       { header: 'Unit', value: (r) => r.unit, width: 10 },
-      { header: 'Change', value: (r) => r.change, format: '+#,##0.##;-#,##0.##;0', width: 10 },
+      { header: 'Change', value: (r) => r.change, format: (r) => (r.change == null || Number.isInteger(r.change) ? '+#,##0;-#,##0;0' : '+#,##0.0##;-#,##0.0##;0'), width: 10 },
       { header: 'Note', value: (r) => r.note, width: 36 },
     ],
   };

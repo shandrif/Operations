@@ -11,7 +11,7 @@ export function gasHistory<R extends GasReading>(rows: R[]): (R & { change: numb
   const out = oldest.map((r) => {
     const prev = last.get(r.unit);
     last.set(r.unit, r.amount);
-    return { ...r, change: prev === undefined ? null : Math.round((r.amount - prev) * 1000) / 1000 };
+    return { ...r, change: prev === undefined ? null : Math.round((r.amount - prev) * 1000) / 1000 || 0 }; // || 0 turns -0 into 0
   });
   return out.reverse();
 }

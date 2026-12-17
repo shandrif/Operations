@@ -29,17 +29,19 @@ interface Form { id: number; name: string; employee_id: string; date: string; ho
 const form = ref<Form | null>(null);
 const formError = ref<string | null>(null);
 const busy = ref(false);
+let autoId = ''; // the ID last filled in from a name, so a typed ID is never replaced
 function open(l?: OvertimeLine) {
   formError.value = null;
+  autoId = '';
   const max = saudiNow().slice(0, 10);
   const date = month.value === max.slice(0, 7) ? max : `${month.value}-01`;
   form.value = l ? { id: l.id, name: l.name, employee_id: l.employee_id, date: l.date, hours: l.hours, reason: l.reason, max } : { id: 0, name: '', employee_id: '', date, hours: '', reason: '', max };
 }
-// Picking a name used before fills in that person's employee ID (replacing one filled for an earlier name).
+// Picking a name used before fills in that person's employee ID, if the box is empty or was filled from an earlier name.
 function nameChanged() {
   const f = form.value!;
   const p = data.value?.people.find((x) => x.name.toLowerCase() === f.name.trim().toLowerCase());
-  if (p) f.employee_id = p.employee_id;
+  if (p && (!f.employee_id || f.employee_id === autoId)) f.employee_id = autoId = p.employee_id;
 }
 async function run(fn: () => Promise<unknown>) {
   busy.value = true;

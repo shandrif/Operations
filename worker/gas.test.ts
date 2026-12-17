@@ -27,3 +27,8 @@ describe('gasHistory', () => {
     ]);
   });
 });
+
+it('a change that rounds to zero is 0, not -0', () => {
+  const [last] = gasHistory([{ id: 1, date: '2026-12-01', amount: 10.0004, unit: 'kg' }, { id: 2, date: '2026-12-02', amount: 10.0001, unit: 'kg' }]);
+  expect(Object.is(last.change, 0)).toBe(true);
+});
