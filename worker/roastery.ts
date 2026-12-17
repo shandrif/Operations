@@ -833,9 +833,9 @@ r.put('/pack-recipe/:product', async (c) => {
     const per = num(x.per_unit, 'Amount per unit');
     if (per) items.set(id, per);
   }
-  // Nothing typed, while the product has other versions: it uses no packaging from this date (kept as zero amounts).
+  // Nothing typed for a product that was set before: it uses no packaging from this date (kept as zero amounts).
   if (!items.size) {
-    const others = await c.env.DB.prepare('SELECT DISTINCT material_id FROM roastery_pack_recipe WHERE product_id = ? AND from_date <> ?').bind(productId, from).all<{ material_id: number }>();
+    const others = await c.env.DB.prepare('SELECT DISTINCT material_id FROM roastery_pack_recipe WHERE product_id = ?').bind(productId).all<{ material_id: number }>();
     for (const o of others.results) items.set(o.material_id, 0);
   }
   const before = await c.env.DB.prepare('SELECT material_id, per_unit FROM roastery_pack_recipe WHERE product_id = ? AND from_date = ?').bind(productId, from).all();

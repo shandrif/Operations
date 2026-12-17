@@ -65,11 +65,11 @@ function amountText(v: number) {
   if (plain.length <= 6) return plain; // 1, 2, 0.5, 0.25
   for (let d = 2; d <= 100; d++) {
     const n = v * d;
-    if (Math.abs(n - Math.round(n)) < 1e-9) return `${Math.round(n)}/${d}`; // 1/24, 2/3, 25/24
+    if (Math.round(n) / d === v) return `${Math.round(n)}/${d}`; // 1/24, 2/3, 25/24 — only when exact, so saving changes nothing
   }
   return plain;
 }
-const shown = (v: number) => (amountText(v).includes('/') ? amountText(v) : fmt(v, v % 1 ? 3 : 0));
+const shown = (v: number) => (amountText(v).includes('/') ? amountText(v) : v.toLocaleString('en-US', { maximumFractionDigits: 6 }));
 function parseAmount(s: string): number | null {
   const t = s.trim();
   if (!t) return null;
