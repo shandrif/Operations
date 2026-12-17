@@ -106,8 +106,7 @@ async function updatesSheet(from: string, to: string): Promise<ExportSheet> {
 async function batchSheets(from: string, to: string): Promise<ExportSheet[]> {
   const d = await api<BatchData>(`/roastery/batches?from=${from}&to=${to}`);
   const name = new Map(d.machines.map((m) => [m.id, m.name]));
-  const machine = new Map(d.machines.map((m) => [m.id, m]));
-  const rate = (x: (typeof d.batches)[number]) => batchRates(x, machine.get(x.machine_id));
+  const rate = (x: (typeof d.batches)[number]) => batchRates(x);
   const date = (x: { date: string }) => new Date(`${x.date}T00:00:00`);
   const r1 = (v: number | null) => (v == null ? null : Math.round(v * 10) / 10);
   const kg = '#,##0.0';

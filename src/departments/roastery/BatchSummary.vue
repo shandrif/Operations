@@ -151,7 +151,7 @@ const one = (v: number | null) => fmt(v, 1);
 
     <p class="mt-4 text-[13px] text-ink-3">
       Kg per machine hour is roasted kg over roasting time (each batch's minutes). Kg per labour hour is roasted kg over roasting time times staff.
-      Each counts only batches with a roasted weight and those inputs. Capacity used is batches against what the planned hours allow at the machine's minutes a batch.
+      Each counts only batches with a roasted weight and those inputs. Capacity used is roasting time against planned hours.
       Batch fill is green kg against the machine's batch capacity. A figure shows a dash until its inputs are entered.
     </p>
   </template>

@@ -632,9 +632,7 @@ r.patch('/machines/:id', async (c) => {
 r.put('/batches/:date/:machine', async (c) => {
   const d = date(c.req.param('date'));
   const machineId = Number(c.req.param('machine'));
-  const machine = await c.env.DB.prepare('SELECT id, name, minutes_per_batch, staff FROM roastery_machines WHERE id = ?')
-    .bind(machineId)
-    .first<{ id: number; name: string; minutes_per_batch: number | null; staff: number | null }>();
+  const machine = await c.env.DB.prepare('SELECT id, name FROM roastery_machines WHERE id = ?').bind(machineId).first<{ id: number; name: string }>();
   if (!machine) return fail(404, 'Machine not found.');
   const b = await body<{ planned_hours?: unknown; running_hours?: unknown; downtime_hours?: unknown; downtime_reason?: unknown; batches?: any[]; updated_at?: unknown }>(c);
   if (!Array.isArray(b.batches)) fail(400, 'Batches are required.');
@@ -652,9 +650,9 @@ r.put('/batches/:date/:machine', async (c) => {
     green_kg: num(x?.green_kg, `Green kg on batch ${i + 1}`),
     roasted_kg: num(x?.roasted_kg, `Roasted kg on batch ${i + 1}`),
     rejected: x?.rejected ? 1 : 0,
-    // A batch keeps the minutes and staff it was saved with; left empty, it takes the machine's standard now.
-    minutes: minutes(x?.minutes, `Minutes on batch ${i + 1}`) ?? machine.minutes_per_batch,
-    staff: staff(x?.staff, `Staff on batch ${i + 1}`) ?? machine.staff,
+    // Stored exactly as sent: the screen fills a new batch from the machine's standard, and a saved batch keeps its own.
+    minutes: minutes(x?.minutes, `Minutes on batch ${i + 1}`),
+    staff: staff(x?.staff, `Staff on batch ${i + 1}`),
     note: text(x?.note, 300),
   }));
 

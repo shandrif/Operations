@@ -90,7 +90,7 @@ async function saveMachines() {
   <Modal v-if="machines" title="Machines" wide @close="machines = null">
     <form @submit.prevent="saveMachines">
       <ErrorBox :error="machineError" />
-      <p class="mb-4 text-[13px] text-ink-2">Minutes a batch and staff are the usual for each machine. They give every batch its kg per machine hour and kg per labour hour; a batch can have its own minutes. Changing them later does not change batches already saved.</p>
+      <p class="mb-4 text-[13px] text-ink-2">Minutes a batch and staff are the usual for each machine. New batches take them, for kg per machine hour and kg per labour hour; a batch can have its own minutes. Batches already saved keep what they were saved with.</p>
       <div class="overflow-x-auto">
         <table class="table min-w-[720px] text-[13px]">
           <thead><tr><th>Name</th><th class="w-24 num">Batch kg</th><th class="w-28 num">Minutes a batch</th><th class="w-20 num">Staff</th><th>Note</th><th class="w-16">In use</th></tr></thead>
