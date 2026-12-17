@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import { RouterLink } from 'vue-router';
 import { Pencil, Plus, Trash2 } from 'lucide-vue-next';
 import { api } from '@/api';
 import { useLoad } from '@/load';
@@ -7,32 +8,14 @@ import { fmt, fmtDate, todayLocal } from '@/format';
 import Gauge from '@/components/Gauge.vue';
 import ErrorBox from '@/components/ErrorBox.vue';
 import Modal from '@/components/Modal.vue';
-import { LOW_DAYS, daysOnHand, latestLevels, shortName, type Maturing, type Stock, type StockGroup, type StockItem } from './types';
-import { MATURING_DAYS, maturingLots, maturingStock, producedAfter } from '../../../worker/maturing';
+import { LOW_DAYS, daysOnHand, latestLevels, shortName, type Stock, type StockGroup, type StockItem } from './types';
+import { daysText, useMaturing } from './useMaturing';
 
 const { data, error, reload } = useLoad(() => api<Stock>('/roastery/stock'));
 const latest = computed(() => latestLevels(data.value?.levels ?? []));
-// ---------- maturing ----------
-// Roasted coffee rests 14 days before it goes to the stores; production of linked products counts as unmatured until then.
-const mat = useLoad(() => api<Maturing>(`/roastery/maturing?today=${todayLocal()}`));
-const roastedUnits = computed(() => {
-  const units = new Map((data.value?.groups ?? []).filter((g) => g.kind === 'roasted').map((g) => [g.id, g.unit as string]));
-  return new Map((data.value?.items ?? []).filter((i) => units.has(i.group_id)).map((i) => [i.id, units.get(i.group_id)!]));
-});
-const lots = computed(() => {
-  const m = mat.data.value;
-  if (!m || !data.value) return [];
-  return maturingLots(m.products, m.production, roastedUnits.value, m.today);
-});
-const split = (itemId: number) => {
-  const count = latest.value.get(itemId)?.now;
-  const m = mat.data.value;
-  const since = count && m ? producedAfter(m.products, m.production, roastedUnits.value, itemId, count.date) : 0;
-  return maturingStock(lots.value.filter((l) => l.item_id === itemId), count, since);
-};
-const itemById = computed(() => new Map((data.value?.items ?? []).map((i) => [i.id, i])));
+// Matured and unmatured roasted stock; the full list of lots is on the Matured stock tab.
+const { mat, split } = useMaturing(data);
 const productsFor = (itemId: number) => (mat.data.value?.products ?? []).filter((p) => p.stock_item_id === itemId).map((p) => shortName(p.name));
-const daysText = (n: number) => (n === 1 ? '1 day' : `${n} days`);
 const lastCount = computed(() => (data.value?.levels ?? []).reduce((m, l) => (l.date > m ? l.date : m), ''));
 
 // Removed lots stay in the database with their history; this shows them so they can be put back.
@@ -167,40 +150,10 @@ const groupName = (id: number) => data.value?.groups.find((g) => g.id === id)?.n
 
   <section v-for="sec in sections" :key="sec.kind" class="mb-8">
     <h2 class="mb-3 text-[17px] font-semibold">{{ sec.title }}</h2>
-    <template v-if="sec.kind === 'roasted' && mat.data.value">
-      <div class="card mb-4">
-        <div class="flex flex-wrap items-baseline justify-between gap-2 border-b border-line px-5 py-4">
-          <h3 class="font-semibold">Unmatured roasted coffee</h3>
-          <p class="text-[13px] text-ink-3">Roasted coffee rests {{ MATURING_DAYS }} days before it goes to the stores. Taken from Production.</p>
-          <p class="basis-full text-[13px] text-ink-3">Matured is the last count plus roasting since, minus what is unmatured. Shipments to the stores since the count are not taken off.</p>
-        </div>
-        <div v-if="lots.length" class="overflow-x-auto">
-          <table class="table min-w-[640px]">
-            <thead><tr><th>Item</th><th>Roasted</th><th class="num">Quantity</th><th>Ready for stores</th><th class="w-48">Days left</th></tr></thead>
-            <tbody>
-              <tr v-for="l in lots" :key="`${l.item_id}|${l.date}`">
-                <td>{{ itemById.get(l.item_id)?.name }}</td>
-                <td class="whitespace-nowrap text-ink-2">{{ fmtDate(l.date) }}</td>
-                <td class="num whitespace-nowrap">{{ fmt(l.quantity) }} <span class="text-[13px] text-ink-3">{{ roastedUnits.get(l.item_id) }}</span></td>
-                <td class="whitespace-nowrap">{{ fmtDate(l.ready_on) }}</td>
-                <td>
-                  <div class="flex items-center gap-3">
-                    <div class="flex h-1.5 flex-1 gap-px overflow-hidden rounded-full" :aria-label="`${daysText(l.days_left)} left`">
-                      <span v-for="n in MATURING_DAYS" :key="n" class="flex-1" :class="n <= MATURING_DAYS - l.days_left ? 'bg-good' : 'bg-raised'" />
-                    </div>
-                    <span class="w-14 text-right text-[13px] tabular-nums" :class="l.days_left <= 2 ? 'font-medium text-good' : 'text-ink-2'">{{ daysText(l.days_left) }}</span>
-                  </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <p v-else class="px-5 py-4 text-ink-3">Nothing is maturing now. Production of linked products shows here for {{ MATURING_DAYS }} days.</p>
-        <p v-if="mat.data.value.unlinked.length" class="border-t border-line px-5 py-3 text-[13px] text-ink-2">
-          Not counted here, because they are not linked to a stock item: {{ mat.data.value.unlinked.join("; ") }}. Link them in Products.
-        </p>
-      </div>
-    </template>
+    <p v-if="sec.kind === 'roasted'" class="mb-3 text-[13px] text-ink-2">
+      Roasted coffee matures 14 days before it goes to the stores. Each lot and its days left are on
+      <RouterLink to="/d/roastery/maturing" class="text-good hover:text-ink">Matured stock</RouterLink>.
+    </p>
     <div class="grid gap-4 xl:grid-cols-2">
       <div v-for="g in sec.groups" :key="g.id" class="card min-w-0">
         <div class="flex items-start justify-between gap-3 border-b border-line px-5 py-4">
