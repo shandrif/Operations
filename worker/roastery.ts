@@ -4,7 +4,7 @@ import { audit, body, fail, requireAuth, str, type AppEnv, type Ctx } from './li
 import { checkLowStock } from './notify';
 import { cleanSections, type Section } from './factory-update';
 import { MATURING_DAYS, toItemUnit } from './maturing';
-import { RESULTS, sampleKey } from './samples';
+import { LIMITS, RESULTS, newRows, sheetKey } from './samples';
 
 
 const r = new Hono<AppEnv>();
@@ -842,7 +842,7 @@ r.delete('/pack-moves/:id', async (c) => {
 
 // ---------- green bean samples ----------
 // Samples sent by suppliers, each with its cupping score and result. Entered by hand or uploaded from the team's sheet.
-const SAMPLE_COLS = 's.id, s.origin, s.supplier, s.lot, s.process, s.grade, s.received_date, s.bean_status, s.result, s.cupping_score, s.note, s.created_at, s.updated_at';
+const SAMPLE_COLS = 's.id, s.origin, s.supplier, s.lot, s.process, s.grade, s.received_date, s.bean_status, s.result, s.cupping_score, s.note, s.sheet_key, s.created_at, s.updated_at';
 const sampleBody = (b: Record<string, unknown>) => {
   const received = b.received_date === null || b.received_date === undefined || b.received_date === '' ? null : date(b.received_date, 'Received date');
   if (received && received > saudiToday()) fail(400, 'The received date is in the future.');
@@ -851,24 +851,24 @@ const sampleBody = (b: Record<string, unknown>) => {
   const score = num(b.cupping_score, 'Cupping score');
   if (score !== null && score > 100) fail(400, 'Cupping score must be from 0 to 100.');
   return {
-    origin: str(b.origin, 'Origin', 120),
-    supplier: text(b.supplier, 80),
-    lot: text(b.lot, 80),
-    process: text(b.process, 80),
-    grade: text(b.grade, 40),
+    origin: str(b.origin, 'Origin', LIMITS.origin),
+    supplier: text(b.supplier, LIMITS.supplier),
+    lot: text(b.lot, LIMITS.lot),
+    process: text(b.process, LIMITS.process),
+    grade: text(b.grade, LIMITS.grade),
     received_date: received,
-    bean_status: text(b.bean_status, 40),
+    bean_status: text(b.bean_status, LIMITS.bean_status),
     result,
     cupping_score: score,
-    note: text(b.note, 500),
+    note: text(b.note, LIMITS.note),
   };
 };
 type Sample = ReturnType<typeof sampleBody>;
-const insertSample = (c: Ctx, s: Sample) =>
+const insertSample = (c: Ctx, s: Sample, key: string | null = null) =>
   c.env.DB.prepare(
-    `INSERT INTO roastery_green_samples (origin, supplier, lot, process, grade, received_date, bean_status, result, cupping_score, note, created_by)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-  ).bind(s.origin, s.supplier, s.lot, s.process, s.grade, s.received_date, s.bean_status, s.result, s.cupping_score, s.note, c.get('user').id);
+    `INSERT INTO roastery_green_samples (origin, supplier, lot, process, grade, received_date, bean_status, result, cupping_score, note, sheet_key, created_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+  ).bind(s.origin, s.supplier, s.lot, s.process, s.grade, s.received_date, s.bean_status, s.result, s.cupping_score, s.note, key, c.get('user').id);
 
 r.get('/samples', async (c) => {
   const { results } = await c.env.DB.prepare(
@@ -909,24 +909,25 @@ r.delete('/samples/:id', async (c) => {
   return c.json({ ok: true });
 });
 
-// Adds the samples read from an uploaded sheet. Samples already in the app (same origin, supplier, lot, process and
-// received date) are skipped, so uploading the same sheet again adds nothing.
+// Adds the samples read from an uploaded sheet. The whole sheet is sent; rows uploaded before (same sheetKey, matched
+// one for one) are skipped, so uploading the same sheet again adds nothing.
 r.post('/samples/import', async (c) => {
   const b = await body<{ rows?: Record<string, unknown>[]; file?: unknown }>(c);
   if (!Array.isArray(b.rows) || !b.rows.length) fail(400, 'No samples to import.');
   if (b.rows!.length > 2000) fail(400, 'At most 2,000 samples at a time.');
   const rows = b.rows!.map((x, i) => {
     try {
-      return sampleBody(x);
+      const s = sampleBody(x);
+      return { s, key: sheetKey({ ...s, sheet_date: text(x.sheet_date, LIMITS.sheet_date) }) };
     } catch (e) {
-      return fail(400, `Row ${i + 1}: ${(e as Error).message}`);
+      return fail(400, `Sheet row ${Number(x.row) || i + 1}: ${(e as Error).message}`);
     }
   });
-  const existing = new Set(
-    (await c.env.DB.prepare('SELECT origin, supplier, lot, process, received_date FROM roastery_green_samples').all<any>()).results.map(sampleKey),
-  );
-  const fresh = rows.filter((s) => !existing.has(sampleKey(s)));
-  if (fresh.length) await c.env.DB.batch(fresh.map((s) => insertSample(c, s)));
+  const stored = (await c.env.DB.prepare('SELECT sheet_key FROM roastery_green_samples WHERE sheet_key IS NOT NULL').all<{ sheet_key: string }>()).results;
+  const isNew = newRows(rows.map((x) => x.key), stored.map((x) => x.sheet_key));
+  const freshRows = rows.filter((_, i) => isNew[i]);
+  const fresh = freshRows.map((x) => x.s);
+  if (fresh.length) await c.env.DB.batch(freshRows.map((x) => insertSample(c, x.s, x.key)));
   await log(c, 'import', 'green bean samples', null, { file: text(b.file, 200), added: fresh.length, skipped: rows.length - fresh.length, samples: fresh });
   return c.json({ added: fresh.length, skipped: rows.length - fresh.length });
 });

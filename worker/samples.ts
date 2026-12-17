@@ -16,8 +16,12 @@ export interface SampleRow {
   cupping_score: number | null;
   note: string;
 }
-/** A row read from a sheet, with anything that could not be read as it was. */
-export interface ReadSample extends SampleRow { issues: string[] }
+/** A row read from a sheet: its row number, the date as the sheet shows it, and anything that could not be read. */
+export interface ReadSample extends SampleRow { row: number; sheet_date: string; issues: string[] }
+
+/** Longest text kept per field. The API cuts to the same lengths, so a sheet row matches what was stored from it. */
+export const LIMITS = { origin: 120, supplier: 80, lot: 80, process: 80, grade: 40, bean_status: 40, note: 500, sheet_date: 80 } as const;
+const cut = (v: string, k: keyof typeof LIMITS) => v.slice(0, LIMITS[k]);
 
 const iso = (y: number, m: number, d: number) => `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 const real = (s: string) => {
@@ -78,8 +82,9 @@ export function readSheet(rows: string[][], today: string): { samples: ReadSampl
   });
   const cell = (r: string[], k: keyof SampleRow) => (col.has(k) ? blank(r[col.get(k)!]) : '');
   const samples: ReadSample[] = [];
-  for (const r of rows.slice(h + 1)) {
-    const origin = cell(r, 'origin');
+  for (let i = h + 1; i < rows.length; i++) {
+    const r = rows[i];
+    const origin = cut(cell(r, 'origin'), 'origin');
     if (!origin) continue;
     const issues: string[] = [];
     const notes = [cell(r, 'note')];
@@ -103,15 +108,17 @@ export function readSheet(rows: string[][], today: string): { samples: ReadSampl
     }
     samples.push({
       origin,
-      supplier: cell(r, 'supplier'),
-      lot: cell(r, 'lot'),
-      process: cell(r, 'process'),
-      grade: cell(r, 'grade'),
+      supplier: cut(cell(r, 'supplier'), 'supplier'),
+      lot: cut(cell(r, 'lot'), 'lot'),
+      process: cut(cell(r, 'process'), 'process'),
+      grade: cut(cell(r, 'grade'), 'grade'),
       received_date: d.date,
-      bean_status: cell(r, 'bean_status'),
+      bean_status: cut(cell(r, 'bean_status'), 'bean_status'),
       result: res.result,
       cupping_score: score,
-      note: notes.filter(Boolean).join('. '),
+      note: cut(notes.filter(Boolean).join('. '), 'note'),
+      row: i + 1,
+      sheet_date: cut(dateText, 'sheet_date'),
       issues,
     });
   }
@@ -119,6 +126,24 @@ export function readSheet(rows: string[][], today: string): { samples: ReadSampl
 }
 
 const norm = (v: string | null | undefined) => (v ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
-/** Same sample: same origin, supplier, lot, process and received date, ignoring case and spacing. */
-export const sampleKey = (s: Pick<SampleRow, 'origin' | 'supplier' | 'lot' | 'process' | 'received_date'>) =>
-  [s.origin, s.supplier, s.lot, s.process, s.received_date].map(norm).join('|');
+/**
+ * Same sheet row: same origin, supplier, lot, process and received date as the sheet shows it, ignoring case and
+ * spacing. It is stored with each uploaded sample and never changes, so fixing a sample in the app later does not
+ * make the next upload add it again.
+ */
+export const sheetKey = (s: Pick<ReadSample, 'origin' | 'supplier' | 'lot' | 'process' | 'sheet_date'>) =>
+  [s.origin, s.supplier, s.lot, s.process, s.sheet_date].map(norm).join('|');
+
+/**
+ * Which sheet rows are new. Rows are matched one to one with samples already uploaded, so a sample that is in the
+ * sheet twice is added twice the first time and not again after.
+ */
+export function newRows(keys: string[], stored: string[]): boolean[] {
+  const left = new Map<string, number>();
+  for (const k of stored) left.set(k, (left.get(k) ?? 0) + 1);
+  return keys.map((k) => {
+    const n = left.get(k) ?? 0;
+    if (n) left.set(k, n - 1);
+    return !n;
+  });
+}

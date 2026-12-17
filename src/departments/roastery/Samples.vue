@@ -7,7 +7,7 @@ import { api } from '@/api';
 import { useLoad } from '@/load';
 import { fmt, fmtDate, todayLocal } from '@/format';
 import { readSheetFile } from '@/sheetFile';
-import { readSheet, sampleKey, type ReadSample } from '../../../worker/samples';
+import { newRows, readSheet, sheetKey, type ReadSample } from '../../../worker/samples';
 import ErrorBox from '@/components/ErrorBox.vue';
 import Modal from '@/components/Modal.vue';
 import StatCard from '@/components/StatCard.vue';
@@ -109,8 +109,9 @@ async function pickFile(e: Event) {
   busy.value = true;
   try {
     const { samples: read, missing } = readSheet(await readSheetFile(file), todayLocal());
-    const have = new Set(samples.value.map(sampleKey));
-    upload.value = { file: file.name, rows: read.map((s) => ({ ...s, duplicate: have.has(sampleKey(s)) })), missing };
+    const stored = samples.value.flatMap((s) => (s.sheet_key ? [s.sheet_key] : []));
+    const isNew = newRows(read.map(sheetKey), stored);
+    upload.value = { file: file.name, rows: read.map((s, i) => ({ ...s, duplicate: !isNew[i] })), missing };
   } catch (e) {
     formError.value = (e as Error).message;
   } finally {
@@ -123,7 +124,8 @@ async function importRows() {
   busy.value = true;
   formError.value = null;
   try {
-    const rows = toAdd.value.map(({ issues: _i, duplicate: _d, ...s }) => s);
+    // The whole sheet goes to the server, which skips rows uploaded before in the same way as the preview.
+    const rows = upload.value!.rows.map(({ issues: _i, duplicate: _d, ...s }) => s);
     const res = await api<{ added: number; skipped: number }>('/roastery/samples/import', { body: { file: upload.value!.file, rows } });
     uploadOpen.value = false;
     done.value = `Added ${fmt(res.added)} ${res.added === 1 ? 'sample' : 'samples'}${res.skipped ? `. ${fmt(res.skipped)} were already here` : ''}`;
@@ -247,7 +249,7 @@ async function importRows() {
         <p class="mb-1 text-sm">
           <span class="font-medium">{{ upload.file }}:</span> {{ fmt(upload.rows.length) }} samples found, {{ fmt(toAdd.length) }} new<template v-if="upload.rows.length - toAdd.length">, {{ fmt(upload.rows.length - toAdd.length) }} already here</template>
         </p>
-        <p v-if="withIssues.length" class="mb-3 text-[13px] text-bad">{{ withIssues.length }} {{ withIssues.length === 1 ? 'has a date' : 'have a date' }} that could not be read. The date is left empty and the sheet's text is kept in the note, so it can be fixed after.</p>
+        <p v-if="withIssues.length" class="mb-3 text-[13px] text-bad">{{ withIssues.length }} {{ withIssues.length === 1 ? 'has a value' : 'have a value' }} that could not be read. It is left empty and the sheet's text is kept in the note, so it can be fixed after.</p>
         <div class="relative max-h-[50vh] overflow-auto rounded-lg border border-line">
           <table class="table min-w-[720px] text-[13px]">
             <thead><tr><th>Received</th><th>Sample</th><th>Supplier</th><th>Process</th><th>Result</th><th /></tr></thead>

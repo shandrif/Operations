@@ -122,6 +122,7 @@ export interface GreenSample {
   result: 'pending' | 'approved' | 'not_approved';
   cupping_score: number | null;
   note: string;
+  sheet_key: string | null;
   created_at: string;
   updated_at: string;
   created_by_name: string | null;

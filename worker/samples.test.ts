@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseDate, parseResult, readSheet, sampleKey } from './samples';
+import { newRows, parseDate, parseResult, readSheet, sheetKey } from './samples';
 
 const TODAY = '2026-12-17';
 
@@ -51,7 +51,7 @@ describe('readSheet', () => {
     expect(samples).toHaveLength(3);
     expect(samples[0]).toEqual({
       origin: 'Ethiopia hambella', supplier: 'AL-Fanoos', lot: '521', process: 'natural', grade: '', received_date: '2026-08-23',
-      bean_status: 'ROASTED', result: 'approved', cupping_score: null, note: '', issues: [],
+      bean_status: 'ROASTED', result: 'approved', cupping_score: null, note: '', row: 3, sheet_date: '23-08-2026', issues: [],
     });
   });
   it('keeps an unreadable date as a note and flags it', () => {
@@ -78,11 +78,33 @@ describe('readSheet', () => {
   });
 });
 
-describe('sampleKey', () => {
-  it('matches the same sample whatever the case or spacing, so a sheet uploaded twice is not added twice', () => {
-    const a = { origin: 'Ethiopia  Hambella', supplier: 'AL-Fanoos', lot: '521', process: 'Natural', received_date: '2026-08-23' };
-    const b = { origin: 'ethiopia hambella', supplier: 'al-fanoos ', lot: '521', process: 'natural', received_date: '2026-08-23' };
-    expect(sampleKey(a)).toBe(sampleKey(b));
-    expect(sampleKey({ ...a, lot: '522' })).not.toBe(sampleKey(b));
+describe('sheetKey', () => {
+  it('matches the same sheet row whatever the case or spacing', () => {
+    const a = { origin: 'Ethiopia  Hambella', supplier: 'AL-Fanoos', lot: '521', process: 'Natural', sheet_date: '23-08-2026' };
+    const b = { origin: 'ethiopia hambella', supplier: 'al-fanoos ', lot: '521', process: 'natural', sheet_date: '23-08-2026' };
+    expect(sheetKey(a)).toBe(sheetKey(b));
+    expect(sheetKey({ ...a, lot: '522' })).not.toBe(sheetKey(b));
+  });
+  it('tells apart samples whose dates could not be read, by the text the sheet shows', () => {
+    const a = { origin: 'Colombia', supplier: 'Origin Coffee', lot: '', process: 'natural', sheet_date: '20/10/2027' };
+    expect(sheetKey(a)).not.toBe(sheetKey({ ...a, sheet_date: '3/10-/2026' }));
+  });
+});
+
+describe('newRows', () => {
+  it('skips rows already uploaded, one for one, so a sheet uploaded twice adds nothing the second time', () => {
+    expect(newRows(['a', 'b', 'c'], ['b'])).toEqual([true, false, true]);
+    expect(newRows(['a', 'a'], [])).toEqual([true, true]);
+    expect(newRows(['a', 'a'], ['a', 'a'])).toEqual([false, false]);
+    expect(newRows(['a', 'a', 'a'], ['a'])).toEqual([false, true, true]);
+  });
+});
+
+describe('readSheet limits', () => {
+  it('cuts long text to what the app stores and gives the sheet row number', () => {
+    const s = readSheet([['Origin', 'Supplier'], [], ['x'.repeat(200), 'y'.repeat(100)]], TODAY).samples[0];
+    expect(s.origin).toHaveLength(120);
+    expect(s.supplier).toHaveLength(80);
+    expect(s.row).toBe(3);
   });
 });
