@@ -10,7 +10,8 @@ import { maturingLots, maturingStock, producedAfter } from '../../../worker/matu
 import { restDays } from '../../../worker/packaging';
 import { downtimeHours, jobStatus } from '../../../worker/maintenance';
 import { b2bRows } from '../../../worker/b2b';
-import { STATUS_LABEL, daysOnHand, latestLevels, tons, utilisation, type DayInfo, type Entry, type Order, type Product, type Production, type Stock, type Week, type WeekReport, type BatchData, type Maturing, type PackingData, type PackMaterialsData, type GreenSample, RESULT_LABEL, type MaintenanceData, type MaintJob, type Downtime, type B2BData } from './types';
+import { gasHistory } from '../../../worker/gas';
+import { STATUS_LABEL, daysOnHand, latestLevels, tons, utilisation, type DayInfo, type Entry, type Order, type Product, type Production, type Stock, type Week, type WeekReport, type BatchData, type Maturing, type PackingData, type PackMaterialsData, type GreenSample, RESULT_LABEL, type MaintenanceData, type MaintJob, type Downtime, type B2BData, type OvertimeData, type GasReadingRow } from './types';
 
 interface GridRow { code: string; old: string; name: string; unit: string; total: number; days: Record<string, number> }
 
@@ -289,6 +290,41 @@ async function maintenanceSheets(from: string, to: string): Promise<ExportSheet[
   ];
 }
 
+/** Overtime lines dated within [from, to]. The API is per month, so a week across two months reads both. */
+async function overtimeSheet(from: string, to: string): Promise<ExportSheet> {
+  const months = [...new Set([from.slice(0, 7), to.slice(0, 7)])];
+  const all = await Promise.all(months.map((m) => api<OvertimeData>(`/roastery/overtime?month=${m}`)));
+  const rows = all.flatMap((d) => d.lines).filter((l) => l.date >= from && l.date <= to).reverse();
+  return {
+    name: 'Overtime',
+    rows,
+    columns: [
+      { header: 'Name', value: (l) => l.name, width: 24 },
+      { header: 'Employee ID', value: (l) => l.employee_id, width: 14 },
+      { header: 'Date', value: (l) => new Date(`${l.date}T00:00:00`), format: 'dd-mmm-yyyy', width: 13 },
+      { header: 'Hours', value: (l) => l.hours, format: '0.##', width: 8 },
+      { header: 'Reason', value: (l) => l.reason, width: 44 },
+    ],
+  };
+}
+
+/** Gas readings dated within [from, to], with the change since the reading before. */
+async function gasSheet(from: string, to: string): Promise<ExportSheet> {
+  const { readings } = await api<{ readings: GasReadingRow[] }>('/roastery/gas');
+  const rows = gasHistory(readings).filter((r) => r.date >= from && r.date <= to).reverse();
+  return {
+    name: 'Gas',
+    rows,
+    columns: [
+      { header: 'Date', value: (r) => new Date(`${r.date}T00:00:00`), format: 'dd-mmm-yyyy', width: 13 },
+      { header: 'Available', value: (r) => r.amount, format: '#,##0.##', width: 12 },
+      { header: 'Unit', value: (r) => r.unit, width: 10 },
+      { header: 'Change', value: (r) => r.change, format: '+#,##0.##;-#,##0.##;0', width: 10 },
+      { header: 'Note', value: (r) => r.note, width: 36 },
+    ],
+  };
+}
+
 export async function roasterySheets(month: string): Promise<ExportSheet[]> {
   const [{ products }, prod, stock, { orders }, { weeks }, mat] = await Promise.all([
     api<{ products: Product[] }>('/roastery/products'),
@@ -368,6 +404,8 @@ export async function roasterySheets(month: string): Promise<ExportSheet[]> {
     await b2bSheet(month),
     await samplesSheet(`${month}-01`, addDays(`${shiftMonth(month, 1)}-01`, -1)),
     ...(await maintenanceSheets(`${month}-01`, addDays(`${shiftMonth(month, 1)}-01`, -1))),
+    await overtimeSheet(`${month}-01`, addDays(`${shiftMonth(month, 1)}-01`, -1)),
+    await gasSheet(`${month}-01`, addDays(`${shiftMonth(month, 1)}-01`, -1)),
     ...(await batchSheets(`${month}-01`, addDays(`${shiftMonth(month, 1)}-01`, -1))),
     ...(await packSheets(`${month}-01`, addDays(`${shiftMonth(month, 1)}-01`, -1))),
     await updatesSheet(`${month}-01`, addDays(`${shiftMonth(month, 1)}-01`, -1)),
@@ -502,6 +540,8 @@ export async function roasteryWeekSheets(sunday: string): Promise<ExportSheet[]>
     { name: 'Orders due', rows: r.orders, columns: ORDER_COLUMNS },
     await samplesSheet(sunday, saturday),
     ...(await maintenanceSheets(sunday, saturday)),
+    await overtimeSheet(sunday, saturday),
+    await gasSheet(sunday, saturday),
     ...(await batchSheets(sunday, saturday)),
     ...(await packSheets(sunday, saturday)),
     await updatesSheet(sunday, saturday),

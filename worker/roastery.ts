@@ -6,6 +6,7 @@ import { cleanSections, type Section } from './factory-update';
 import { MATURING_DAYS, toItemUnit } from './maturing';
 import { LIMITS, RESULTS, sheetKey, uploadNew } from './samples';
 import { dateTime } from './maintenance';
+import { GAS_UNITS } from './gas';
 
 
 const r = new Hono<AppEnv>();
@@ -1108,6 +1109,114 @@ r.put('/b2b/:month', async (c) => {
     await log(c, 'update', 'B2B sales', null, { month, changes: changes.map((x) => ({ product_id: x.product_id, before: was.get(x.product_id) ?? null, after: x.quantity })) });
   }
   return c.json({ saved: changes.length });
+});
+
+// ---------- overtime ----------
+// Each line: one employee's extra hours on one day, and why.
+const OT_COLS = 'o.id, o.name, o.employee_id, o.date, o.hours, o.reason, o.created_at, o.updated_at';
+const otBody = (b: Record<string, unknown>) => {
+  const d = date(b.date);
+  if (d > saudiToday()) fail(400, 'The date is in the future.');
+  const hours = num(b.hours, 'Hours', { allowNull: false });
+  if (hours! <= 0 || hours! > 24) fail(400, 'Hours must be more than 0 and at most 24.');
+  return { name: str(b.name, 'Name', 80), employee_id: str(b.employee_id, 'Employee ID', 40), date: d, hours: hours!, reason: str(b.reason, 'Reason', 300) };
+};
+
+r.get('/overtime', async (c) => {
+  const month = monthParam(c.req.query('month'));
+  const [lines, people] = await c.env.DB.batch([
+    c.env.DB.prepare(
+      `SELECT ${OT_COLS}, u.name AS created_by_name FROM roastery_overtime o LEFT JOIN users u ON u.id = o.created_by
+       WHERE o.date BETWEEN ? AND ? ORDER BY o.date DESC, o.id DESC`,
+    ).bind(`${month}-01`, `${month}-31`),
+    // Everyone who has had overtime, so the form can fill the ID from the name
+    c.env.DB.prepare('SELECT name, employee_id FROM roastery_overtime GROUP BY employee_id ORDER BY MAX(date) DESC'),
+  ]);
+  return c.json({ month, lines: lines.results, people: people.results });
+});
+
+r.post('/overtime', async (c) => {
+  const o = otBody(await body(c));
+  const row = await c.env.DB.prepare(
+    'INSERT INTO roastery_overtime (name, employee_id, date, hours, reason, created_by) VALUES (?, ?, ?, ?, ?, ?) RETURNING id',
+  )
+    .bind(o.name, o.employee_id, o.date, o.hours, o.reason, c.get('user').id)
+    .first<{ id: number }>();
+  await log(c, 'create', 'overtime', row!.id, o);
+  return c.json({ id: row!.id }, 201);
+});
+
+r.patch('/overtime/:id', async (c) => {
+  const id = Number(c.req.param('id'));
+  const before = await c.env.DB.prepare(`SELECT ${OT_COLS} FROM roastery_overtime o WHERE o.id = ?`).bind(id).first<any>();
+  if (!before) return fail(404, 'Overtime not found.');
+  const o = otBody({ ...before, ...(await body(c)) });
+  await c.env.DB.prepare(
+    `UPDATE roastery_overtime SET name = ?, employee_id = ?, date = ?, hours = ?, reason = ?, updated_at = datetime('now') WHERE id = ?`,
+  )
+    .bind(o.name, o.employee_id, o.date, o.hours, o.reason, id)
+    .run();
+  await log(c, 'update', 'overtime', id, { before, after: o });
+  return c.json({ ok: true });
+});
+
+r.delete('/overtime/:id', async (c) => {
+  const id = Number(c.req.param('id'));
+  const before = await c.env.DB.prepare(`SELECT ${OT_COLS} FROM roastery_overtime o WHERE o.id = ?`).bind(id).first();
+  if (!before) return fail(404, 'Overtime not found.');
+  await c.env.DB.prepare('DELETE FROM roastery_overtime WHERE id = ?').bind(id).run();
+  await log(c, 'delete', 'overtime', id, before);
+  return c.json({ ok: true });
+});
+
+// ---------- gas ----------
+// Readings of how much gas the roastery has left.
+const GAS_COLS = 'g.id, g.date, g.amount, g.unit, g.note, g.created_at, g.updated_at';
+const gasBody = (b: Record<string, unknown>) => {
+  const d = date(b.date);
+  if (d > saudiToday()) fail(400, 'The date is in the future.');
+  const unit = String(b.unit ?? '');
+  if (!(GAS_UNITS as readonly string[]).includes(unit)) fail(400, 'Unit must be kg, L, % or cylinders.');
+  const amount = num(b.amount, 'Amount', { allowNull: false })!;
+  if (unit === '%' && amount > 100) fail(400, 'A percentage can be at most 100.');
+  return { date: d, amount, unit, note: text(b.note, 300) };
+};
+
+r.get('/gas', async (c) => {
+  const { results } = await c.env.DB.prepare(
+    `SELECT ${GAS_COLS}, u.name AS created_by_name FROM roastery_gas g LEFT JOIN users u ON u.id = g.created_by ORDER BY g.date DESC, g.id DESC`,
+  ).all();
+  return c.json({ readings: results });
+});
+
+r.post('/gas', async (c) => {
+  const g = gasBody(await body(c));
+  const row = await c.env.DB.prepare('INSERT INTO roastery_gas (date, amount, unit, note, created_by) VALUES (?, ?, ?, ?, ?) RETURNING id')
+    .bind(g.date, g.amount, g.unit, g.note, c.get('user').id)
+    .first<{ id: number }>();
+  await log(c, 'create', 'gas reading', row!.id, g);
+  return c.json({ id: row!.id }, 201);
+});
+
+r.patch('/gas/:id', async (c) => {
+  const id = Number(c.req.param('id'));
+  const before = await c.env.DB.prepare(`SELECT ${GAS_COLS} FROM roastery_gas g WHERE g.id = ?`).bind(id).first<any>();
+  if (!before) return fail(404, 'Reading not found.');
+  const g = gasBody({ ...before, ...(await body(c)) });
+  await c.env.DB.prepare(`UPDATE roastery_gas SET date = ?, amount = ?, unit = ?, note = ?, updated_at = datetime('now') WHERE id = ?`)
+    .bind(g.date, g.amount, g.unit, g.note, id)
+    .run();
+  await log(c, 'update', 'gas reading', id, { before, after: g });
+  return c.json({ ok: true });
+});
+
+r.delete('/gas/:id', async (c) => {
+  const id = Number(c.req.param('id'));
+  const before = await c.env.DB.prepare(`SELECT ${GAS_COLS} FROM roastery_gas g WHERE g.id = ?`).bind(id).first();
+  if (!before) return fail(404, 'Reading not found.');
+  await c.env.DB.prepare('DELETE FROM roastery_gas WHERE id = ?').bind(id).run();
+  await log(c, 'delete', 'gas reading', id, before);
+  return c.json({ ok: true });
 });
 
 export default r;

@@ -159,3 +159,7 @@ export interface B2BData {
   produced: { product_id: number; quantity: number }[];
   sold: { product_id: number; quantity: number; updated_at: string }[];
 }
+
+export interface OvertimeLine { id: number; name: string; employee_id: string; date: string; hours: number; reason: string; created_by_name: string | null }
+export interface OvertimeData { month: string; lines: OvertimeLine[]; people: { name: string; employee_id: string }[] }
+export interface GasReadingRow { id: number; date: string; amount: number; unit: string; note: string; created_by_name: string | null }
