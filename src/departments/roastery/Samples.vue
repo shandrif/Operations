@@ -156,7 +156,7 @@ async function importRows() {
           <Search :size="16" :stroke-width="1.5" class="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-3" />
           <input v-model="q" class="input h-9 w-56 pl-9" placeholder="Search" />
         </label>
-        <div class="flex max-w-full overflow-x-auto rounded-[10px] border border-line-strong bg-card p-0.5" role="group" aria-label="Show">
+        <div class="no-scrollbar flex max-w-full overflow-x-auto rounded-[10px] border border-line-strong bg-card p-0.5" role="group" aria-label="Show">
           <button v-for="f in filters" :key="f.key" class="h-8 shrink-0 rounded-lg px-3 text-[13px] transition-colors" :class="filter === f.key ? 'bg-ink text-white' : 'text-ink-2 hover:bg-raised'" @click="filter = f.key">{{ f.label }}</button>
         </div>
       </div>
@@ -201,7 +201,7 @@ async function importRows() {
     <form @submit.prevent="saveSample">
       <ErrorBox :error="formError" />
       <div class="field"><label class="label" for="so">Origin and name</label><input id="so" v-model="form.origin" class="input" required maxlength="120" placeholder="For example Ethiopia Guji Hambella" /></div>
-      <div class="grid grid-cols-2 gap-3">
+      <div class="grid grid-cols-2 gap-x-3">
         <div class="field"><label class="label" for="ss">Supplier</label><input id="ss" v-model="form.supplier" class="input" maxlength="80" /></div>
         <div class="field"><label class="label" for="sl">Lot</label><input id="sl" v-model="form.lot" class="input" maxlength="80" /></div>
         <div class="field"><label class="label" for="sp">Process</label><input id="sp" v-model="form.process" class="input" maxlength="80" placeholder="Natural, washed…" /></div>
@@ -209,16 +209,16 @@ async function importRows() {
         <div class="field"><label class="label" for="sd">Received</label><input id="sd" v-model="form.received_date" class="input" type="date" :max="form.max" /></div>
         <div class="field"><label class="label" for="sb">Bean status</label><input id="sb" v-model="form.bean_status" class="input" maxlength="40" placeholder="Roasted" /></div>
       </div>
-      <div class="grid grid-cols-2 gap-3">
+      <div class="grid grid-cols-2 gap-x-3">
         <div class="field">
           <label class="label" for="sc">Cupping score</label>
-          <input id="sc" v-model="form.cupping_score" class="input text-right tabular-nums" type="number" min="0" max="100" step="any" inputmode="decimal" placeholder="Out of 100" />
+          <input id="sc" v-model="form.cupping_score" class="input tabular-nums" type="number" min="0" max="100" step="any" inputmode="decimal" placeholder="Out of 100" />
         </div>
-        <div class="field">
-          <span class="label">Result</span>
-          <div class="flex rounded-[10px] border border-line-strong bg-card p-0.5" role="group" aria-label="Result">
-            <button v-for="(label, key) in RESULT_LABEL" :key="key" type="button" class="h-8 flex-1 rounded-lg px-2 text-[13px] whitespace-nowrap transition-colors" :class="form.result === key ? 'bg-ink text-white' : 'text-ink-2 hover:bg-raised'" @click="form.result = key">{{ label }}</button>
-          </div>
+      </div>
+      <div class="field">
+        <span class="label">Result</span>
+        <div class="grid grid-cols-3 rounded-[10px] border border-line-strong bg-card p-0.5" role="group" aria-label="Result">
+          <button v-for="(label, key) in RESULT_LABEL" :key="key" type="button" class="h-8 rounded-lg px-2 text-[13px] whitespace-nowrap transition-colors" :class="form.result === key ? 'bg-ink text-white' : 'text-ink-2 hover:bg-raised'" @click="form.result = key">{{ label }}</button>
         </div>
       </div>
       <div class="field"><label class="label" for="sn">Note</label><input id="sn" v-model="form.note" class="input" maxlength="500" placeholder="Optional" /></div>

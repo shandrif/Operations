@@ -43,6 +43,10 @@ body {
   line-height: 22px;
 }
 
+/* A strip that scrolls sideways without showing a scrollbar (Windows draws a thick one) */
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+
 /* ---------- building blocks ---------- */
 @layer components {
   .card { @apply bg-card border border-line rounded-[18px] shadow-[0_1px_3px_rgb(29_27_23/0.05)]; }
