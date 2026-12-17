@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, ref } from 'vue';
 import { Plus } from 'lucide-vue-next';
 import { api } from '@/api';
 import { useLoad } from '@/load';
@@ -46,12 +46,15 @@ const linkable = computed(() => {
   const f = form.value;
   if (!f) return [];
   const kg = f.unit === 'kg' ? 1 : f.kg_per_unit === '' ? null : Number(f.kg_per_unit);
-  return roastedItems.value.filter((i) => (i.active || i.id === f.stock_item_id) && toItemUnit(1, { unit: f.unit, kg_per_unit: kg }, i.unit) != null);
+  // The current link always stays in the list, so a half-typed weight never unlinks the product; a warning shows instead.
+  return roastedItems.value.filter((i) => i.id === f.stock_item_id || (i.active && toItemUnit(1, { unit: f.unit, kg_per_unit: kg }, i.unit) != null));
 });
-// A link that no longer fits the unit or weight is dropped, so the select shows it and the save does not fail.
-watch(linkable, (opts) => {
+const linkMisfit = computed(() => {
   const f = form.value;
-  if (stock.data.value && f && f.stock_item_id != null && !opts.some((i) => i.id === f.stock_item_id)) f.stock_item_id = null;
+  const it = f && roastedItems.value.find((i) => i.id === f.stock_item_id);
+  if (!f || !it) return null;
+  const kg = f.unit === 'kg' ? 1 : f.kg_per_unit === '' ? null : Number(f.kg_per_unit);
+  return toItemUnit(1, { unit: f.unit, kg_per_unit: kg }, it.unit) == null ? `${it.name} is counted in ${it.unit}. Set the weight of one, or choose another item.` : null;
 });
 const weight = (p: Product) => (p.unit === 'kg' ? '1 kg' : p.kg_per_unit ? `${p.kg_per_unit * 1000} g` : 'Not counted in tons');
 </script>
@@ -105,7 +108,8 @@ const weight = (p: Product) => (p.unit === 'kg' ? '1 kg' : p.kg_per_unit ? `${p.
           <option :value="null">Not linked</option>
           <option v-for="i in linkable" :key="i.id" :value="i.id">{{ i.name }} ({{ i.unit }})</option>
         </select>
-        <span class="hint">What this product fills in Stock on hand. Its production then shows as unmatured there for 14 days.</span>
+        <span v-if="linkMisfit" class="text-xs text-bad">{{ linkMisfit }}</span>
+        <span v-else class="hint">What this product fills in Stock on hand. Its production then shows as unmatured there for 14 days.</span>
       </div>
       <label v-if="form.id" class="mb-4 flex items-center gap-2 text-sm"><input v-model="form.active" type="checkbox" class="h-4 w-4 accent-ink" />Show in the production grid</label>
       <div class="flex justify-end gap-2">
