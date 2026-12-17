@@ -112,4 +112,6 @@ export interface PackMaterialsData {
   recipe: { product_id: number; material_id: number; per_unit: number; from_date: string }[];
   moves: PackMove[];
   lines: { date: string; product_id: number; quantity: number; roast_date: string | null }[];
+  /** Products already packed that have no materials set. */
+  unset_packed: number[];
 }

@@ -759,7 +759,7 @@ const materialBody = (b: Record<string, unknown>) => ({
 
 // Materials, recipes, receipts and counts, and the packing that used material, so the stock can be worked out.
 r.get('/pack-materials', async (c) => {
-  const [materials, recipe, moves, lines] = await c.env.DB.batch([
+  const [materials, recipe, moves, lines, unset] = await c.env.DB.batch([
     c.env.DB.prepare(`SELECT ${MATERIAL_COLS} FROM roastery_pack_materials ORDER BY sort_order, id`),
     c.env.DB.prepare('SELECT product_id, material_id, per_unit, from_date FROM roastery_pack_recipe ORDER BY product_id, from_date'),
     c.env.DB.prepare(
@@ -767,8 +767,16 @@ r.get('/pack-materials', async (c) => {
        FROM roastery_pack_material_moves m LEFT JOIN users u ON u.id = m.created_by ORDER BY m.date, m.id`,
     ),
     c.env.DB.prepare('SELECT date, product_id, quantity, roast_date FROM roastery_packing WHERE product_id IN (SELECT product_id FROM roastery_pack_recipe) ORDER BY date'),
+    // Products already packed with no materials set: their packing is not taken off stock yet.
+    c.env.DB.prepare('SELECT DISTINCT product_id FROM roastery_packing WHERE product_id NOT IN (SELECT product_id FROM roastery_pack_recipe)'),
   ]);
-  return c.json({ materials: materials.results, recipe: recipe.results, moves: moves.results, lines: lines.results });
+  return c.json({
+    materials: materials.results,
+    recipe: recipe.results,
+    moves: moves.results,
+    lines: lines.results,
+    unset_packed: unset.results.map((x: any) => x.product_id),
+  });
 });
 
 r.post('/pack-materials', async (c) => {
