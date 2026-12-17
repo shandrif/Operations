@@ -83,6 +83,7 @@ interface JobForm { id: number; machine: string; job: string; planned_date: stri
 const jobForm = ref<JobForm | null>(null);
 function openJob(j?: MaintJob, markDone = false) {
   formError.value = null;
+  now.value = saudiNow();
   jobForm.value = j
     ? { id: j.id, machine: j.machine, job: j.job, planned_date: j.planned_date, done_date: j.done_date ?? (markDone ? today.value : ''), done_by: j.done_by, note: j.note }
     : { id: 0, machine: machines.value[0] ?? '', job: '', planned_date: today.value, done_date: '', done_by: '', note: '' };
@@ -102,9 +103,10 @@ interface DownForm { id: number; machine: string; down_at: string; up_at: string
 const downForm = ref<DownForm | null>(null);
 function openDown(d?: Downtime, backUp = false) {
   formError.value = null;
+  now.value = saudiNow(); // the time limits below match the time filled in
   downForm.value = d
-    ? { id: d.id, machine: d.machine, down_at: d.down_at, up_at: d.up_at ?? (backUp ? saudiNow() : ''), reason: d.reason, fix: d.fix, note: d.note }
-    : { id: 0, machine: machines.value[0] ?? '', down_at: saudiNow(), up_at: '', reason: '', fix: '', note: '' };
+    ? { id: d.id, machine: d.machine, down_at: d.down_at, up_at: d.up_at ?? (backUp ? now.value : ''), reason: d.reason, fix: d.fix, note: d.note }
+    : { id: 0, machine: machines.value[0] ?? '', down_at: now.value, up_at: '', reason: '', fix: '', note: '' };
 }
 const formHours = computed(() => {
   const f = downForm.value;
