@@ -7,10 +7,27 @@ import { fmt, fmtDate, todayLocal } from '@/format';
 import Gauge from '@/components/Gauge.vue';
 import ErrorBox from '@/components/ErrorBox.vue';
 import Modal from '@/components/Modal.vue';
-import { LOW_DAYS, daysOnHand, latestLevels, type Stock, type StockGroup, type StockItem } from './types';
+import { LOW_DAYS, daysOnHand, latestLevels, shortName, type Maturing, type Stock, type StockGroup, type StockItem } from './types';
+import { MATURING_DAYS, maturingLots, maturingStock } from '../../../worker/maturing';
 
 const { data, error, reload } = useLoad(() => api<Stock>('/roastery/stock'));
 const latest = computed(() => latestLevels(data.value?.levels ?? []));
+// ---------- maturing ----------
+// Roasted coffee rests 14 days before it goes to the stores; production of linked products counts as unmatured until then.
+const mat = useLoad(() => api<Maturing>(`/roastery/maturing?today=${todayLocal()}`));
+const roastedUnits = computed(() => {
+  const units = new Map((data.value?.groups ?? []).filter((g) => g.kind === 'roasted').map((g) => [g.id, g.unit as string]));
+  return new Map((data.value?.items ?? []).filter((i) => units.has(i.group_id)).map((i) => [i.id, units.get(i.group_id)!]));
+});
+const lots = computed(() => {
+  const m = mat.data.value;
+  if (!m || !data.value) return [];
+  return maturingLots(m.products, m.production, roastedUnits.value, m.today);
+});
+const split = (itemId: number) => maturingStock(lots.value.filter((l) => l.item_id === itemId), latest.value.get(itemId)?.now);
+const itemById = computed(() => new Map((data.value?.items ?? []).map((i) => [i.id, i])));
+const productsFor = (itemId: number) => (mat.data.value?.products ?? []).filter((p) => p.stock_item_id === itemId).map((p) => shortName(p.name));
+const daysText = (n: number) => (n === 1 ? '1 day' : `${n} days`);
 const lastCount = computed(() => (data.value?.levels ?? []).reduce((m, l) => (l.date > m ? l.date : m), ''));
 
 // Removed lots stay in the database with their history; this shows them so they can be put back.
@@ -29,10 +46,11 @@ const sections = computed(() =>
           .map((i) => {
             const l = latest.value.get(i.id);
             const qty = l?.now.quantity ?? 0;
-            return { ...i, qty, date: l?.now.date, before: l?.before?.quantity, doh: daysOnHand(qty, g.monthly_target) };
+            return { ...i, qty, date: l?.now.date, before: l?.before?.quantity, doh: daysOnHand(qty, g.monthly_target), mat: kind === 'roasted' ? split(i.id) : null };
           });
         const qty = items.filter((i) => i.active).reduce((s, i) => s + i.qty, 0);
-        return { ...g, items, qty, doh: daysOnHand(qty, g.monthly_target) };
+        const maturing = items.filter((i) => i.active).reduce((s, i) => s + (i.mat?.unmatured ?? 0), 0);
+        return { ...g, items, qty, maturing, doh: daysOnHand(qty, g.monthly_target) };
       }),
   })),
 );
@@ -60,6 +78,7 @@ async function saveCount() {
     await api('/roastery/stock', { method: 'PUT', body: { date: count.value.date, levels } });
     counting.value = false;
     reload();
+    mat.reload();
   } catch (e) {
     formError.value = (e as Error).message;
   } finally {
@@ -130,7 +149,7 @@ const groupName = (id: number) => data.value?.groups.find((g) => g.id === id)?.n
 </script>
 
 <template>
-  <ErrorBox :error="error" />
+  <ErrorBox :error="error ?? mat.error.value" />
   <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
     <p class="text-ink-2">Last count {{ fmtDate(lastCount) }}. Days on hand = quantity ÷ monthly target × 30.</p>
     <div class="flex items-center gap-4">
@@ -143,8 +162,41 @@ const groupName = (id: number) => data.value?.groups.find((g) => g.id === id)?.n
 
   <section v-for="sec in sections" :key="sec.kind" class="mb-8">
     <h2 class="mb-3 text-[17px] font-semibold">{{ sec.title }}</h2>
+    <template v-if="sec.kind === 'roasted' && mat.data.value">
+      <div class="card mb-4">
+        <div class="flex flex-wrap items-baseline justify-between gap-2 border-b border-line px-5 py-4">
+          <h3 class="font-semibold">Unmatured roasted coffee</h3>
+          <p class="text-[13px] text-ink-3">Roasted coffee rests {{ MATURING_DAYS }} days before it goes to the stores. Taken from Production.</p>
+        </div>
+        <div v-if="lots.length" class="overflow-x-auto">
+          <table class="table min-w-[640px]">
+            <thead><tr><th>Item</th><th>Roasted</th><th class="num">Quantity</th><th>Ready for stores</th><th class="w-48">Days left</th></tr></thead>
+            <tbody>
+              <tr v-for="l in lots" :key="`${l.item_id}|${l.date}`">
+                <td>{{ itemById.get(l.item_id)?.name }}</td>
+                <td class="whitespace-nowrap text-ink-2">{{ fmtDate(l.date) }}</td>
+                <td class="num whitespace-nowrap">{{ fmt(l.quantity) }} <span class="text-[13px] text-ink-3">{{ roastedUnits.get(l.item_id) }}</span></td>
+                <td class="whitespace-nowrap">{{ fmtDate(l.ready_on) }}</td>
+                <td>
+                  <div class="flex items-center gap-3">
+                    <div class="flex h-1.5 flex-1 gap-px overflow-hidden rounded-full" :aria-label="`${daysText(l.days_left)} left`">
+                      <span v-for="n in MATURING_DAYS" :key="n" class="flex-1" :class="n <= MATURING_DAYS - l.days_left ? 'bg-good' : 'bg-raised'" />
+                    </div>
+                    <span class="w-14 text-right text-[13px] tabular-nums" :class="l.days_left <= 2 ? 'font-medium text-good' : 'text-ink-2'">{{ daysText(l.days_left) }}</span>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p v-else class="px-5 py-4 text-ink-3">Nothing is maturing now. Production of linked products shows here for {{ MATURING_DAYS }} days.</p>
+        <p v-if="mat.data.value.unlinked.length" class="border-t border-line px-5 py-3 text-[13px] text-ink-2">
+          Not counted here, because they are not linked to a stock item: {{ mat.data.value.unlinked.join("; ") }}. Link them in Products.
+        </p>
+      </div>
+    </template>
     <div class="grid gap-4 xl:grid-cols-2">
-      <div v-for="g in sec.groups" :key="g.id" class="card">
+      <div v-for="g in sec.groups" :key="g.id" class="card min-w-0">
         <div class="flex items-start justify-between gap-3 border-b border-line px-5 py-4">
           <div>
             <h3 class="font-semibold">{{ g.name }}</h3>
@@ -159,6 +211,7 @@ const groupName = (id: number) => data.value?.groups.find((g) => g.id === id)?.n
             <p class="whitespace-nowrap text-[13px] tabular-nums" :class="g.doh != null && g.doh < LOW_DAYS ? 'font-medium text-bad' : 'text-ink-2'">
               {{ g.doh == null ? 'No target' : `${fmt(g.doh, 1)} days` }}
             </p>
+            <p v-if="g.maturing" class="whitespace-nowrap text-[13px] tabular-nums text-ink-3">{{ fmt(g.maturing) }} unmatured</p>
           </div>
           <Gauge v-if="g.doh != null" :days="g.doh" :low="LOW_DAYS" size="sm" class="hidden sm:block" aria-hidden="true" />
           </div>
@@ -177,6 +230,11 @@ const groupName = (id: number) => data.value?.groups.find((g) => g.id === id)?.n
                 {{ fmt(i.qty) }}
                 <p v-if="i.before != null && i.before !== i.qty" class="text-xs" :class="i.qty > i.before ? 'text-good' : 'text-ink-3'">
                   {{ i.qty > i.before ? '+' : '' }}{{ fmt(i.qty - i.before) }} vs last count
+                </p>
+                <p v-if="i.mat && i.active && (i.mat.unmatured || productsFor(i.id).length)" class="text-xs whitespace-normal text-ink-3">
+                  <span :class="i.mat.matured != null && i.mat.matured < 0 ? 'text-bad' : ''" :title="i.mat.matured != null && i.mat.matured < 0 ? 'The count is lower than the coffee still maturing. Check with the roastery whether the count includes unmatured beans.' : undefined">{{ i.mat.matured == null ? 'Not counted' : `${fmt(i.mat.matured)} matured` }}</span>
+                  · {{ fmt(i.mat.unmatured) }} unmatured
+                  <template v-if="i.mat.next"><br />next ready in {{ daysText(i.mat.next.days_left) }}</template>
                 </p>
               </td>
               <td class="num w-24 whitespace-nowrap text-ink-2" :class="i.active && i.doh != null && i.doh < LOW_DAYS && i.qty > 0 ? 'text-bad' : ''">

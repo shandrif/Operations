@@ -1,4 +1,5 @@
 import type { AuditEntry } from '@/api';
+import type { MaturingProduct, ProductionRow } from '../../../worker/maturing';
 
 export interface Product {
   id: number;
@@ -9,6 +10,8 @@ export interface Product {
   kg_per_unit: number | null;
   active: number;
   sort_order: number;
+  /** The roasted stock item this product fills, for the 14-day maturing count. */
+  stock_item_id: number | null;
 }
 export interface Entry { date: string; product_id: number; quantity: number }
 export interface DayInfo { date: string; day_off: number; note: string }
@@ -95,3 +98,6 @@ export interface RoastMachineDay { date: string; machine_id: number; planned_hou
 export interface RoastBatch { id: number; date: string; machine_id: number; seq: number; bean: string; green_kg: number | null; roasted_kg: number | null; rejected: number; note: string }
 export interface RoastLabour { date: string; people: number | null; labour_hours: number | null; note: string; updated_at: string }
 export interface BatchData { from: string; to: string; machines: RoastMachine[]; machine_days: RoastMachineDay[]; batches: RoastBatch[]; labour: RoastLabour[]; beans: string[] }
+
+// ---------- maturing ----------
+export interface Maturing { today: string; days: number; products: (MaturingProduct & { name: string })[]; production: ProductionRow[]; unlinked: string[] }

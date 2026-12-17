@@ -6,7 +6,8 @@ import { addDays, fmtDay, fmtMonth, shiftMonth, todayLocal, weekLabel, weekday }
 import { activitySheet } from '@/activity';
 import { defaultTitle, updateRows, type FactoryUpdate } from '../../../worker/factory-update';
 import { summarise } from '../../../worker/batches-calc';
-import { STATUS_LABEL, daysOnHand, latestLevels, tons, utilisation, type DayInfo, type Entry, type Order, type Product, type Production, type Stock, type Week, type WeekReport, type BatchData } from './types';
+import { maturingLots, maturingStock } from '../../../worker/maturing';
+import { STATUS_LABEL, daysOnHand, latestLevels, tons, utilisation, type DayInfo, type Entry, type Order, type Product, type Production, type Stock, type Week, type WeekReport, type BatchData, type Maturing } from './types';
 
 interface GridRow { code: string; old: string; name: string; unit: string; total: number; days: Record<string, number> }
 
@@ -165,12 +166,13 @@ async function batchSheets(from: string, to: string): Promise<ExportSheet[]> {
 }
 
 export async function roasterySheets(month: string): Promise<ExportSheet[]> {
-  const [{ products }, prod, stock, { orders }, { weeks }] = await Promise.all([
+  const [{ products }, prod, stock, { orders }, { weeks }, mat] = await Promise.all([
     api<{ products: Product[] }>('/roastery/products'),
     api<Production>(`/roastery/production?month=${month}`),
     api<Stock>('/roastery/stock'),
     api<{ orders: Order[] }>('/roastery/orders'),
     api<{ weeks: Week[] }>(`/roastery/weeks?today=${todayLocal()}&from=2024-04-21`),
+    api<Maturing>(`/roastery/maturing?today=${todayLocal()}`),
   ]);
   const label = fmtMonth(month);
 
@@ -178,22 +180,30 @@ export async function roasterySheets(month: string): Promise<ExportSheet[]> {
 
   // ---- stock on hand
   const latest = latestLevels(stock.levels);
-  interface StockRow { kind: string; group: string; item: string; qty: number | null; unit: string; target: number | null; doh: number | null; date: string; note: string }
+  // Roasted coffee matures 14 days: matured and unmatured as of today, from Production.
+  const roastedUnit = new Map(stock.items.flatMap((i) => { const g = stock.groups.find((x) => x.id === i.group_id); return g?.kind === 'roasted' ? [[i.id, g.unit as string] as const] : []; }));
+  const lots = maturingLots(mat.products, mat.production, roastedUnit, mat.today);
+  interface StockRow { kind: string; group: string; item: string; qty: number | null; unit: string; target: number | null; doh: number | null; date: string; note: string; matured: number | null; unmatured: number | null; next: string }
   const stockRows: StockRow[] = [];
   for (const g of stock.groups) {
     const items = stock.items.filter((i) => i.group_id === g.id && i.active);
     let sum = 0;
+    let sumUnmatured = 0;
     for (const i of items) {
       const l = latest.get(i.id)?.now;
       sum += l?.quantity ?? 0;
+      const m = g.kind === 'roasted' ? maturingStock(lots.filter((x) => x.item_id === i.id), l) : null;
+      sumUnmatured += m?.unmatured ?? 0;
       stockRows.push({
         kind: g.kind === 'green' ? 'Green' : 'Roasted', group: g.name, item: i.name, qty: l?.quantity ?? null, unit: g.unit,
         target: null, doh: l ? daysOnHand(l.quantity, g.monthly_target) : null, date: l?.date ?? '', note: i.note,
+        matured: m?.matured ?? null, unmatured: m ? m.unmatured : null, next: m?.next ? `${m.next.days_left} d` : '',
       });
     }
     stockRows.push({
       kind: g.kind === 'green' ? 'Green' : 'Roasted', group: g.name, item: `Total ${g.name}`, qty: sum, unit: g.unit,
       target: g.monthly_target, doh: daysOnHand(sum, g.monthly_target), date: '', note: '',
+      matured: null, unmatured: g.kind === 'roasted' ? sumUnmatured : null, next: '',
     });
   }
 
@@ -212,7 +222,22 @@ export async function roasterySheets(month: string): Promise<ExportSheet[]> {
         { header: 'Target a month', value: (r) => r.target, format: '#,##0', width: 15 },
         { header: 'Days on hand', value: (r) => (r.doh == null ? null : Math.round(r.doh * 10) / 10), format: '0.0', width: 14 },
         { header: 'Counted on', value: (r) => (r.date ? new Date(`${r.date}T00:00:00`) : null), format: 'dd-mmm-yyyy', width: 14 },
+        { header: 'Matured', value: (r) => r.matured, format: '#,##0', width: 12 },
+        { header: 'Unmatured', value: (r) => r.unmatured, format: '#,##0', width: 12 },
+        { header: 'Next ready in', value: (r) => r.next, width: 13 },
         { header: 'Note', value: (r) => r.note, width: 34 },
+      ],
+    },
+    {
+      name: 'Unmatured coffee',
+      rows: lots,
+      columns: [
+        { header: 'Item', value: (l) => stock.items.find((i) => i.id === l.item_id)?.name ?? '', width: 30 },
+        { header: 'Roasted', value: (l) => new Date(`${l.date}T00:00:00`), format: 'dd-mmm-yyyy', width: 13 },
+        { header: 'Quantity', value: (l) => l.quantity, format: '#,##0', width: 12 },
+        { header: 'Unit', value: (l) => roastedUnit.get(l.item_id) ?? '', width: 7 },
+        { header: 'Ready for stores', value: (l) => new Date(`${l.ready_on}T00:00:00`), format: 'dd-mmm-yyyy', width: 16 },
+        { header: 'Days left', value: (l) => l.days_left, width: 10 },
       ],
     },
     { name: 'Green bean orders', rows: orders, columns: ORDER_COLUMNS },

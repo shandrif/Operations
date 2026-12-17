@@ -1,21 +1,29 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { Plus } from 'lucide-vue-next';
 import { api } from '@/api';
 import { useLoad } from '@/load';
 import ErrorBox from '@/components/ErrorBox.vue';
 import Modal from '@/components/Modal.vue';
-import type { Product } from './types';
+import { toItemUnit } from '../../../worker/maturing';
+import type { Product, Stock } from './types';
 
 const { data, error, reload } = useLoad(() => api<{ products: Product[] }>('/roastery/products'));
-const blank = () => ({ id: 0, code: '', old_code: '', name: '', unit: 'kg' as Product['unit'], kg_per_unit: '' as string | number, active: true });
+// Roasted stock items a product can be linked to, for the 14-day maturing count.
+const stock = useLoad(() => api<Stock>('/roastery/stock'));
+const roastedItems = computed(() => {
+  const groups = new Map((stock.data.value?.groups ?? []).filter((g) => g.kind === 'roasted').map((g) => [g.id, g]));
+  return (stock.data.value?.items ?? []).filter((i) => groups.has(i.group_id)).map((i) => ({ id: i.id, name: i.name, active: i.active, unit: groups.get(i.group_id)!.unit }));
+});
+const itemName = (id: number | null) => roastedItems.value.find((i) => i.id === id)?.name ?? '';
+const blank = () => ({ id: 0, code: '', old_code: '', name: '', unit: 'kg' as Product['unit'], kg_per_unit: '' as string | number, active: true, stock_item_id: null as number | null });
 const form = ref<ReturnType<typeof blank> | null>(null);
 const formError = ref<string | null>(null);
 const busy = ref(false);
 
 function open(p?: Product) {
   formError.value = null;
-  form.value = p ? { id: p.id, code: p.code, old_code: p.old_code ?? '', name: p.name, unit: p.unit, kg_per_unit: p.kg_per_unit ?? '', active: !!p.active } : blank();
+  form.value = p ? { id: p.id, code: p.code, old_code: p.old_code ?? '', name: p.name, unit: p.unit, kg_per_unit: p.kg_per_unit ?? '', active: !!p.active, stock_item_id: p.stock_item_id } : blank();
 }
 async function save() {
   busy.value = true;
@@ -33,6 +41,13 @@ async function save() {
     busy.value = false;
   }
 }
+// Only items whose unit this product's quantity can be turned into.
+const linkable = computed(() => {
+  const f = form.value;
+  if (!f) return [];
+  const kg = f.unit === 'kg' ? 1 : f.kg_per_unit === '' ? null : Number(f.kg_per_unit);
+  return roastedItems.value.filter((i) => (i.active || i.id === f.stock_item_id) && toItemUnit(1, { unit: f.unit, kg_per_unit: kg }, i.unit) != null);
+});
 const weight = (p: Product) => (p.unit === 'kg' ? '1 kg' : p.kg_per_unit ? `${p.kg_per_unit * 1000} g` : 'Not counted in tons');
 </script>
 
@@ -44,7 +59,7 @@ const weight = (p: Product) => (p.unit === 'kg' ? '1 kg' : p.kg_per_unit ? `${p.
   </div>
   <div class="card overflow-x-auto">
     <table class="table">
-      <thead><tr><th>Product</th><th>Code</th><th>Old code</th><th>Counted in</th><th>Weight</th><th>Status</th><th /></tr></thead>
+      <thead><tr><th>Product</th><th>Code</th><th>Old code</th><th>Counted in</th><th>Weight</th><th>Roasted stock item</th><th>Status</th><th /></tr></thead>
       <tbody>
         <tr v-for="p in data?.products" :key="p.id">
           <td :class="p.active ? '' : 'text-ink-3'">{{ p.name }}</td>
@@ -52,6 +67,7 @@ const weight = (p: Product) => (p.unit === 'kg' ? '1 kg' : p.kg_per_unit ? `${p.
           <td class="code">{{ p.old_code ?? '' }}</td>
           <td>{{ p.unit }}</td>
           <td class="text-ink-2">{{ weight(p) }}</td>
+          <td :class="p.stock_item_id ? '' : 'text-ink-3'">{{ p.stock_item_id ? itemName(p.stock_item_id) : 'Not linked' }}</td>
           <td><span :class="p.active ? 'badge badge-good' : 'badge'">{{ p.active ? 'In use' : 'Hidden' }}</span></td>
           <td class="text-right"><button class="btn btn-quiet btn-sm" @click="open(p)">Edit</button></td>
         </tr>
@@ -77,6 +93,14 @@ const weight = (p: Product) => (p.unit === 'kg' ? '1 kg' : p.kg_per_unit ? `${p.
           <input id="pw" v-model="form.kg_per_unit" class="input" type="number" min="0" step="any" placeholder="0.25" />
           <span class="hint">Empty: not counted in tons</span>
         </div>
+      </div>
+      <div class="field">
+        <label class="label" for="ps">Roasted stock item</label>
+        <select id="ps" v-model="form.stock_item_id" class="input">
+          <option :value="null">Not linked</option>
+          <option v-for="i in linkable" :key="i.id" :value="i.id">{{ i.name }} ({{ i.unit }})</option>
+        </select>
+        <span class="hint">What this product fills in Stock on hand. Its production then shows as unmatured there for 14 days.</span>
       </div>
       <label v-if="form.id" class="mb-4 flex items-center gap-2 text-sm"><input v-model="form.active" type="checkbox" class="h-4 w-4 accent-ink" />Show in the production grid</label>
       <div class="flex justify-end gap-2">
