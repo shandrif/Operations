@@ -33,8 +33,9 @@ const drafts = ref<Record<number, MachineDraft>>({});
 const labour = ref<LabourDraft>({ people: '', labour_hours: '', note: '', updated_at: null });
 const original = ref<{ d: Record<number, MachineDraft>; l: LabourDraft } | null>(null);
 
-// After the machine list changes, the day reloads but keeps what the user has typed.
-let keepEdits = false;
+// After the machine list changes, the day reloads but keeps what the user has typed on that day.
+let keepFor: string | null = null;
+let loadedDraftsFor: string | null = null;
 watch(data, (d) => {
   if (!d) return;
   const next: Record<number, MachineDraft> = {};
@@ -53,23 +54,24 @@ watch(data, (d) => {
   }
   const l = d.labour[0];
   const nextLabour: LabourDraft = { people: s(l?.people), labour_hours: s(l?.labour_hours), note: l?.note ?? '', updated_at: l?.updated_at ?? null };
-  const keep = keepEdits && original.value && d.from === day.value;
-  keepEdits = false;
+  const prev = original.value;
+  const keep = keepFor !== null && keepFor === d.from && prev && loadedDraftsFor === d.from;
+  keepFor = null;
   original.value = JSON.parse(JSON.stringify({ d: next, l: nextLabour }));
+  // Only what the user actually changed is kept; everything else takes the fresh values and stamps.
   if (keep) {
-    for (const id of Object.keys(drafts.value)) if (next[Number(id)]) next[Number(id)] = drafts.value[Number(id)];
-    drafts.value = next;
-  } else {
-    drafts.value = next;
-    labour.value = nextLabour;
+    for (const [id, dr] of Object.entries(drafts.value)) if (next[Number(id)] && norm(dr) !== norm(prev.d[Number(id)])) next[Number(id)] = dr;
+    if (norm(labour.value) !== norm(prev.l)) Object.assign(nextLabour, { people: labour.value.people, labour_hours: labour.value.labour_hours, note: labour.value.note });
   }
+  drafts.value = next;
+  labour.value = nextLabour;
+  loadedDraftsFor = d.from;
 });
 const dirty = computed(() => ready.value && !!original.value && norm({ d: drafts.value, l: labour.value }) !== norm(original.value));
 function refresh() {
-  keepEdits = true;
+  keepFor = day.value;
   return reload();
 }
-defineExpose({ dirty, refresh });
 
 // Machines shown: active ones, plus any inactive machine that has something on this day.
 const machines = computed<RoastMachine[]>(() =>
@@ -112,14 +114,17 @@ const saveError = ref<string | null>(null);
 const saved = ref(false);
 async function save() {
   const d = loaded.value!;
+  // Hold on to this day's drafts: nothing that loads meanwhile can swap them for another day's.
+  const current = drafts.value;
+  const currentLabour = labour.value;
   busy.value = true;
   saveError.value = null;
   saved.value = false;
   try {
     const before = original.value!;
     for (const m of data.value!.machines) {
-      const dr = drafts.value[m.id];
-      if (norm(dr) === norm(before.d[m.id])) continue;
+      const dr = current[m.id];
+      if (!dr || norm(dr) === norm(before.d[m.id])) continue;
       const res = await api<{ updated_at: string }>(`/roastery/batches/${d}/${m.id}`, {
         method: 'PUT',
         body: {
@@ -137,8 +142,8 @@ async function save() {
       dr.updated_at = res.updated_at;
       before.d[m.id] = JSON.parse(JSON.stringify(dr));
     }
-    if (norm(labour.value) !== norm(before.l)) {
-      const l = labour.value;
+    if (norm(currentLabour) !== norm(before.l)) {
+      const l = currentLabour;
       const res = await api<{ updated_at: string }>(`/roastery/labour/${d}`, { method: 'PUT', body: { people: n(l.people), labour_hours: n(l.labour_hours), note: l.note, updated_at: l.updated_at } });
       l.updated_at = res.updated_at;
     }
@@ -154,8 +159,10 @@ function go(d: string) {
   if (busy.value || !d) return;
   if (dirty.value && !confirm('You have unsaved changes on this day. Leave without saving?')) return;
   saved.value = false;
+  keepFor = null;
   day.value = d;
 }
+defineExpose({ dirty, refresh, go });
 const today = todayLocal();
 </script>
 

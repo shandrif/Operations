@@ -16,7 +16,8 @@ const summaryKey = ref(0); // the KPI view reloads after machines change
 const dayView = ref<InstanceType<typeof BatchDay> | null>(null);
 const pageError = ref<string | null>(null);
 function openDay(d: string) {
-  day.value = d;
+  // Through the day view's own guard: asks before dropping unsaved entries, and waits out a save.
+  dayView.value?.go(d);
   view.value = 'day';
 }
 
