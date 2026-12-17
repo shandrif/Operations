@@ -84,7 +84,7 @@ async function saveMachines() {
 
   <ErrorBox :error="pageError" />
   <!-- The day view stays mounted while the KPIs show, so unsaved entries are kept -->
-  <BatchDay v-show="view === 'day'" ref="dayView" v-model:date="day" />
+  <div v-show="view === 'day'"><BatchDay ref="dayView" v-model:date="day" /></div>
   <BatchSummary v-if="view === 'summary'" :key="summaryKey" @open-day="openDay" />
 
   <Modal v-if="machines" title="Machines" wide @close="machines = null">

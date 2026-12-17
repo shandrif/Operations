@@ -7,7 +7,8 @@ import { activitySheet } from '@/activity';
 import { defaultTitle, updateRows, type FactoryUpdate } from '../../../worker/factory-update';
 import { summarise } from '../../../worker/batches-calc';
 import { maturingLots, maturingStock, producedAfter } from '../../../worker/maturing';
-import { STATUS_LABEL, daysOnHand, latestLevels, tons, utilisation, type DayInfo, type Entry, type Order, type Product, type Production, type Stock, type Week, type WeekReport, type BatchData, type Maturing } from './types';
+import { materialStock, restDays } from '../../../worker/packaging';
+import { STATUS_LABEL, daysOnHand, latestLevels, tons, utilisation, type DayInfo, type Entry, type Order, type Product, type Production, type Stock, type Week, type WeekReport, type BatchData, type Maturing, type PackingData, type PackMaterialsData } from './types';
 
 interface GridRow { code: string; old: string; name: string; unit: string; total: number; days: Record<string, number> }
 
@@ -165,6 +166,49 @@ async function batchSheets(from: string, to: string): Promise<ExportSheet[]> {
   ];
 }
 
+/** Packing within [from, to], line by line, and packaging material in stock today. */
+async function packSheets(from: string, to: string): Promise<ExportSheet[]> {
+  const [d, m, { products }] = await Promise.all([
+    api<PackingData>(`/roastery/packing?from=${from}&to=${to}`),
+    api<PackMaterialsData>('/roastery/pack-materials'),
+    api<{ products: Product[] }>('/roastery/products'),
+  ]);
+  const product = new Map(products.map((p) => [p.id, p]));
+  const date = (v: string | null) => (v ? new Date(`${v}T00:00:00`) : null);
+  const materials = m.materials.filter((x) => x.active).map((x) => ({ ...x, ...materialStock(x.id, m.moves, m.lines, m.recipe) }));
+  return [
+    {
+      name: 'Packing',
+      rows: d.lines,
+      columns: [
+        { header: 'Date', value: (x) => date(x.date), format: 'dd-mmm-yyyy', width: 13 },
+        { header: 'Code', value: (x) => product.get(x.product_id)?.code ?? '', width: 12 },
+        { header: 'Product', value: (x) => product.get(x.product_id)?.name ?? '', width: 40 },
+        { header: 'Quantity', value: (x) => x.quantity, format: '#,##0.##', width: 11 },
+        { header: 'Unit', value: (x) => product.get(x.product_id)?.unit ?? '', width: 7 },
+        { header: 'Kg', value: (x) => { const k = product.get(x.product_id)?.kg_per_unit; return k == null ? null : Math.round(x.quantity * k * 10) / 10; }, format: '#,##0.0', width: 10 },
+        { header: 'Roast date', value: (x) => date(x.roast_date), format: 'dd-mmm-yyyy', width: 13 },
+        { header: 'Rested days', value: (x) => (x.roast_date ? restDays(x.roast_date, x.date) : null), width: 12 },
+        { header: 'Note', value: (x) => x.note, width: 30 },
+      ],
+    },
+    {
+      name: 'Packaging material',
+      rows: materials,
+      columns: [
+        { header: 'Material', value: (x) => x.name, width: 30 },
+        { header: 'Stock now', value: (x) => x.stock, format: '#,##0.##', width: 12 },
+        { header: 'Unit', value: (x) => x.unit, width: 8 },
+        { header: 'Low at', value: (x) => x.low_level, format: '#,##0', width: 9 },
+        { header: 'Last count', value: (x) => date(x.counted_on), format: 'dd-mmm-yyyy', width: 13 },
+        { header: 'Counted', value: (x) => (x.counted_on ? x.counted : null), format: '#,##0.##', width: 10 },
+        { header: 'Received since', value: (x) => x.received, format: '#,##0.##', width: 14 },
+        { header: 'Used since', value: (x) => x.used, format: '#,##0.##', width: 12 },
+      ],
+    },
+  ];
+}
+
 export async function roasterySheets(month: string): Promise<ExportSheet[]> {
   const [{ products }, prod, stock, { orders }, { weeks }, mat] = await Promise.all([
     api<{ products: Product[] }>('/roastery/products'),
@@ -242,6 +286,7 @@ export async function roasterySheets(month: string): Promise<ExportSheet[]> {
     },
     { name: 'Green bean orders', rows: orders, columns: ORDER_COLUMNS },
     ...(await batchSheets(`${month}-01`, addDays(`${shiftMonth(month, 1)}-01`, -1))),
+    ...(await packSheets(`${month}-01`, addDays(`${shiftMonth(month, 1)}-01`, -1))),
     await updatesSheet(`${month}-01`, addDays(`${shiftMonth(month, 1)}-01`, -1)),
     {
       name: 'Weekly report',
@@ -373,6 +418,7 @@ export async function roasteryWeekSheets(sunday: string): Promise<ExportSheet[]>
     },
     { name: 'Orders due', rows: r.orders, columns: ORDER_COLUMNS },
     ...(await batchSheets(sunday, saturday)),
+    ...(await packSheets(sunday, saturday)),
     await updatesSheet(sunday, saturday),
     activitySheet(r.activity),
   ];

@@ -697,4 +697,171 @@ r.put('/labour/:date', async (c) => {
   return c.json({ ok: true, updated_at: token });
 });
 
+// ---------- packaging ----------
+// What was packed each day, for which product and from which roast date, and the packaging material it used.
+
+r.get('/packing', async (c) => {
+  const from = date(c.req.query('from'), 'From');
+  const to = date(c.req.query('to'), 'To');
+  if (to < from) fail(400, 'From must be before To.');
+  const [lines, days] = await c.env.DB.batch([
+    c.env.DB.prepare('SELECT id, date, seq, product_id, quantity, roast_date, note FROM roastery_packing WHERE date BETWEEN ? AND ? ORDER BY date, seq').bind(from, to),
+    c.env.DB.prepare('SELECT date, updated_at FROM roastery_packing_days WHERE date BETWEEN ? AND ?').bind(from, to),
+  ]);
+  return c.json({ from, to, lines: lines.results, days: days.results });
+});
+
+// Saves one day's packing, replacing what was there. Guarded like a machine's day: a newer save is never overwritten.
+r.put('/packing/:date', async (c) => {
+  const d = date(c.req.param('date'));
+  const b = await body<{ lines?: any[]; updated_at?: unknown }>(c);
+  if (!Array.isArray(b.lines)) fail(400, 'Lines are required.');
+  if (b.lines!.length > 300) fail(400, 'A day can have at most 300 lines.');
+  const ids = new Set(((await c.env.DB.prepare('SELECT id FROM roastery_products').all<{ id: number }>()).results).map((p) => p.id));
+  const lines = b.lines!.map((x, i) => {
+    const product_id = Number(x?.product_id);
+    if (!ids.has(product_id)) fail(400, `Choose a product on line ${i + 1}.`);
+    const quantity = num(x?.quantity, `Quantity on line ${i + 1}`, { allowNull: false })!;
+    if (quantity <= 0) fail(400, `Quantity on line ${i + 1} must be more than 0.`);
+    const roast_date = x?.roast_date ? date(x.roast_date, `Roast date on line ${i + 1}`) : null;
+    if (roast_date && roast_date > d) fail(400, `Roast date on line ${i + 1} is after the packing date.`);
+    return { seq: i + 1, product_id, quantity, roast_date, note: text(x?.note, 300) };
+  });
+  const seen = typeof b.updated_at === 'string' ? b.updated_at : null;
+  const before = await c.env.DB.prepare('SELECT product_id, quantity, roast_date, note FROM roastery_packing WHERE date = ? ORDER BY seq').bind(d).all();
+  const token = saveToken();
+  const me = c.get('user').id;
+  const mine = 'EXISTS (SELECT 1 FROM roastery_packing_days WHERE date = ? AND updated_at = ?)';
+  const res = await c.env.DB.batch([
+    c.env.DB.prepare(
+      `INSERT INTO roastery_packing_days (date, updated_by, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT(date) DO UPDATE SET updated_by = excluded.updated_by, updated_at = excluded.updated_at WHERE roastery_packing_days.updated_at IS ?`,
+    ).bind(d, me, token, seen),
+    c.env.DB.prepare(`DELETE FROM roastery_packing WHERE date = ? AND ${mine}`).bind(d, d, token),
+    ...lines.map((x) =>
+      c.env.DB.prepare(
+        `INSERT INTO roastery_packing (date, seq, product_id, quantity, roast_date, note, updated_by) SELECT ?, ?, ?, ?, ?, ?, ? WHERE ${mine}`,
+      ).bind(d, x.seq, x.product_id, x.quantity, x.roast_date, x.note, me, d, token),
+    ),
+  ]);
+  if (!res[0].meta.changes) return fail(409, 'Someone else saved packing for this day after you opened it. Reload the page to see their changes.');
+  await log(c, 'update', 'packing', null, { date: d, before: before.results, after: lines });
+  return c.json({ ok: true, updated_at: token });
+});
+
+const MATERIAL_COLS = 'id, name, unit, low_level, active, sort_order, note';
+const materialBody = (b: Record<string, unknown>) => ({
+  name: str(b.name, 'Name', 80),
+  unit: text(b.unit, 20) || 'pcs',
+  low_level: num(b.low_level, 'Low stock level'),
+  note: text(b.note, 300),
+});
+
+// Materials, recipes, receipts and counts, and the packing that used material, so the stock can be worked out.
+r.get('/pack-materials', async (c) => {
+  const [materials, recipe, moves, lines] = await c.env.DB.batch([
+    c.env.DB.prepare(`SELECT ${MATERIAL_COLS} FROM roastery_pack_materials ORDER BY sort_order, id`),
+    c.env.DB.prepare('SELECT product_id, material_id, per_unit FROM roastery_pack_recipe'),
+    c.env.DB.prepare(
+      `SELECT m.id, m.material_id, m.date, m.kind, m.quantity, m.note, m.created_at, u.name AS created_by_name
+       FROM roastery_pack_material_moves m LEFT JOIN users u ON u.id = m.created_by ORDER BY m.date, m.id`,
+    ),
+    c.env.DB.prepare('SELECT date, product_id, quantity, roast_date FROM roastery_packing WHERE product_id IN (SELECT product_id FROM roastery_pack_recipe) ORDER BY date'),
+  ]);
+  return c.json({ materials: materials.results, recipe: recipe.results, moves: moves.results, lines: lines.results });
+});
+
+r.post('/pack-materials', async (c) => {
+  const m = materialBody(await body(c));
+  try {
+    const row = await c.env.DB.prepare(
+      `INSERT INTO roastery_pack_materials (name, unit, low_level, note, sort_order)
+       VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM roastery_pack_materials)) RETURNING ${MATERIAL_COLS}`,
+    )
+      .bind(m.name, m.unit, m.low_level, m.note)
+      .first<{ id: number }>();
+    await log(c, 'create', 'packaging material', row!.id, m);
+    return c.json({ material: row }, 201);
+  } catch (e) {
+    if (String(e).includes('UNIQUE')) fail(409, 'A material with that name already exists.');
+    throw e;
+  }
+});
+
+r.patch('/pack-materials/:id', async (c) => {
+  const id = Number(c.req.param('id'));
+  const before = await c.env.DB.prepare(`SELECT ${MATERIAL_COLS} FROM roastery_pack_materials WHERE id = ?`).bind(id).first<any>();
+  if (!before) return fail(404, 'Material not found.');
+  const b = await body(c);
+  const m = { ...materialBody({ ...before, ...b }), active: (b.active ?? before.active) ? 1 : 0 };
+  try {
+    const row = await c.env.DB.prepare(
+      `UPDATE roastery_pack_materials SET name = ?, unit = ?, low_level = ?, note = ?, active = ? WHERE id = ? RETURNING ${MATERIAL_COLS}`,
+    )
+      .bind(m.name, m.unit, m.low_level, m.note, m.active, id)
+      .first();
+    await log(c, 'update', 'packaging material', id, { before, after: m });
+    return c.json({ material: row });
+  } catch (e) {
+    if (String(e).includes('UNIQUE')) fail(409, 'A material with that name already exists.');
+    throw e;
+  }
+});
+
+// Replaces one product's recipe: how much of each material one unit uses.
+r.put('/pack-recipe/:product', async (c) => {
+  const productId = Number(c.req.param('product'));
+  const product = await c.env.DB.prepare('SELECT id, name FROM roastery_products WHERE id = ?').bind(productId).first<{ id: number; name: string }>();
+  if (!product) return fail(404, 'Product not found.');
+  const b = await body<{ items?: { material_id: unknown; per_unit: unknown }[] }>(c);
+  if (!Array.isArray(b.items)) fail(400, 'Items are required.');
+  const materialIds = new Set(((await c.env.DB.prepare('SELECT id FROM roastery_pack_materials').all<{ id: number }>()).results).map((m) => m.id));
+  const items = new Map<number, number>();
+  for (const x of b.items!) {
+    const id = Number(x.material_id);
+    if (!materialIds.has(id)) fail(400, 'Unknown packaging material.');
+    const per = num(x.per_unit, 'Amount per unit');
+    if (per) items.set(id, per);
+  }
+  const before = await c.env.DB.prepare('SELECT material_id, per_unit FROM roastery_pack_recipe WHERE product_id = ?').bind(productId).all();
+  await c.env.DB.batch([
+    c.env.DB.prepare('DELETE FROM roastery_pack_recipe WHERE product_id = ?').bind(productId),
+    ...[...items].map(([id, per]) => c.env.DB.prepare('INSERT INTO roastery_pack_recipe (product_id, material_id, per_unit) VALUES (?, ?, ?)').bind(productId, id, per)),
+  ]);
+  const after = [...items].map(([material_id, per_unit]) => ({ material_id, per_unit }));
+  await log(c, 'update', 'packaging recipe', productId, { product: product.name, before: before.results, after });
+  return c.json({ ok: true });
+});
+
+r.post('/pack-materials/:id/moves', async (c) => {
+  const id = Number(c.req.param('id'));
+  const material = await c.env.DB.prepare('SELECT id, name FROM roastery_pack_materials WHERE id = ?').bind(id).first<{ id: number; name: string }>();
+  if (!material) return fail(404, 'Material not found.');
+  const b = await body(c);
+  const kind = String(b.kind);
+  if (kind !== 'received' && kind !== 'count') fail(400, 'Kind must be received or count.');
+  const move = { date: date(b.date), kind, quantity: num(b.quantity, 'Quantity', { allowNull: false })!, note: text(b.note, 300) };
+  if (kind === 'received' && move.quantity <= 0) fail(400, 'Quantity received must be more than 0.');
+  const row = await c.env.DB.prepare(
+    'INSERT INTO roastery_pack_material_moves (material_id, date, kind, quantity, note, created_by) VALUES (?, ?, ?, ?, ?, ?) RETURNING id',
+  )
+    .bind(id, move.date, move.kind, move.quantity, move.note, c.get('user').id)
+    .first<{ id: number }>();
+  await log(c, kind === 'count' ? 'count' : 'receive', 'packaging material', id, { material: material.name, ...move });
+  return c.json({ id: row!.id }, 201);
+});
+
+r.delete('/pack-moves/:id', async (c) => {
+  const id = Number(c.req.param('id'));
+  const before = await c.env.DB.prepare(
+    'SELECT m.material_id, p.name AS material, m.date, m.kind, m.quantity, m.note FROM roastery_pack_material_moves m JOIN roastery_pack_materials p ON p.id = m.material_id WHERE m.id = ?',
+  )
+    .bind(id)
+    .first();
+  if (!before) return fail(404, 'Entry not found.');
+  await c.env.DB.prepare('DELETE FROM roastery_pack_material_moves WHERE id = ?').bind(id).run();
+  await log(c, 'delete', 'packaging material entry', id, before);
+  return c.json({ ok: true });
+});
+
 export default r;

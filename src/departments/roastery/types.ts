@@ -90,7 +90,7 @@ export function latestLevels(levels: StockLevel[]) {
 
 /** Product names are long ERP names; this shortens the common prefix for tables. */
 export const shortName = (n: string) =>
-  n.replace(/^Roasted Coffee Beans\s*/i, '').replace(/^Roasted coffee\s*/i, '').replace(/^Roasted\s+/i, '').replace(/^\(|\)$/g, '').trim() || n;
+  n.replace(/^Roasted Coffee Beans\s*/i, '').replace(/^Roasted coffee\s*/i, '').replace(/^Roasted\s+/i, '').replace(/^\(([^()]*)\)\s*/, '$1 ').trim() || n;
 
 // ---------- roasting batches ----------
 export interface RoastMachine { id: number; name: string; batch_capacity_kg: number | null; batches_per_hour: number | null; active: number; sort_order: number; note: string }
@@ -101,3 +101,15 @@ export interface BatchData { from: string; to: string; machines: RoastMachine[];
 
 // ---------- maturing ----------
 export interface Maturing { today: string; days: number; products: (MaturingProduct & { name: string })[]; production: ProductionRow[]; unlinked: string[] }
+
+// ---------- packaging ----------
+export interface PackingLineRow { id: number; date: string; seq: number; product_id: number; quantity: number; roast_date: string | null; note: string }
+export interface PackingData { from: string; to: string; lines: PackingLineRow[]; days: { date: string; updated_at: string }[] }
+export interface PackMaterial { id: number; name: string; unit: string; low_level: number | null; active: number; sort_order: number; note: string }
+export interface PackMove { id: number; material_id: number; date: string; kind: 'received' | 'count'; quantity: number; note: string; created_at: string; created_by_name: string | null }
+export interface PackMaterialsData {
+  materials: PackMaterial[];
+  recipe: { product_id: number; material_id: number; per_unit: number }[];
+  moves: PackMove[];
+  lines: { date: string; product_id: number; quantity: number; roast_date: string | null }[];
+}
