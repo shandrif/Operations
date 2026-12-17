@@ -1,23 +1,29 @@
 <script setup lang="ts">
 // Maintenance: planned jobs against the day they were done, and each time a machine was down.
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, ref } from 'vue';
 import { Pencil, Plus } from 'lucide-vue-next';
 import { api } from '@/api';
 import { useLoad } from '@/load';
-import { fmt, fmtDate, fmtDateTime, nowLocal, todayLocal } from '@/format';
+import { fmt, fmtDate, fmtDateTime, saudiNow } from '@/format';
 import { downtimeHours, jobStatus, type JobKind } from '../../../worker/maintenance';
 import ErrorBox from '@/components/ErrorBox.vue';
 import Modal from '@/components/Modal.vue';
 import StatCard from '@/components/StatCard.vue';
 import type { Downtime, MaintenanceData, MaintJob } from './types';
 
-const { data, error, reload } = useLoad(() => api<MaintenanceData>('/roastery/maintenance'));
-const today = todayLocal();
-const now = nowLocal();
-const month = today.slice(0, 7);
+// Saudi time, like the API. Kept current, so still-down hours grow and the day rolls over on a page left open.
+const now = ref(saudiNow());
+const tick = setInterval(() => (now.value = saudiNow()), 60_000);
+onBeforeUnmount(() => clearInterval(tick));
+const today = computed(() => now.value.slice(0, 10));
+const month = computed(() => now.value.slice(0, 7));
+const { data, error, reload } = useLoad(() => {
+  now.value = saudiNow();
+  return api<MaintenanceData>('/roastery/maintenance');
+});
 
 // ---------- jobs ----------
-const jobs = computed(() => (data.value?.jobs ?? []).map((j) => ({ ...j, status: jobStatus(j.planned_date, j.done_date, today) })));
+const jobs = computed(() => (data.value?.jobs ?? []).map((j) => ({ ...j, status: jobStatus(j.planned_date, j.done_date, today.value) })));
 const overdue = computed(() => jobs.value.filter((j) => j.status.kind === 'overdue').length);
 const dueSoon = computed(() => jobs.value.filter((j) => !j.done_date && j.status.kind !== 'overdue' && j.status.days <= 7).length);
 const done = computed(() => jobs.value.filter((j) => j.done_date));
@@ -40,10 +46,10 @@ const tone: Record<JobKind, string> = { done: 'badge badge-good', late: 'badge b
 
 // ---------- downtime ----------
 const downtime = computed(() =>
-  (data.value?.downtime ?? []).map((d) => ({ ...d, hours: downtimeHours(d.down_at, d.up_at ?? now) })),
+  (data.value?.downtime ?? []).map((d) => ({ ...d, hours: Math.max(0, downtimeHours(d.down_at, d.up_at ?? now.value)) })),
 );
 const stillDown = computed(() => downtime.value.filter((d) => !d.up_at));
-const thisMonth = computed(() => downtime.value.filter((d) => d.down_at.slice(0, 7) === month));
+const thisMonth = computed(() => downtime.value.filter((d) => d.down_at.slice(0, 7) === month.value));
 const monthHours = computed(() => thisMonth.value.reduce((s, d) => s + d.hours, 0));
 const byMachine = computed(() => {
   const m = new Map<string, number>();
@@ -78,8 +84,8 @@ const jobForm = ref<JobForm | null>(null);
 function openJob(j?: MaintJob, markDone = false) {
   formError.value = null;
   jobForm.value = j
-    ? { id: j.id, machine: j.machine, job: j.job, planned_date: j.planned_date, done_date: j.done_date ?? (markDone ? today : ''), done_by: j.done_by, note: j.note }
-    : { id: 0, machine: machines.value[0] ?? '', job: '', planned_date: today, done_date: '', done_by: '', note: '' };
+    ? { id: j.id, machine: j.machine, job: j.job, planned_date: j.planned_date, done_date: j.done_date ?? (markDone ? today.value : ''), done_by: j.done_by, note: j.note }
+    : { id: 0, machine: machines.value[0] ?? '', job: '', planned_date: today.value, done_date: '', done_by: '', note: '' };
 }
 function saveJob() {
   const f = jobForm.value!;
@@ -97,8 +103,8 @@ const downForm = ref<DownForm | null>(null);
 function openDown(d?: Downtime, backUp = false) {
   formError.value = null;
   downForm.value = d
-    ? { id: d.id, machine: d.machine, down_at: d.down_at, up_at: d.up_at ?? (backUp ? nowLocal() : ''), reason: d.reason, fix: d.fix, note: d.note }
-    : { id: 0, machine: machines.value[0] ?? '', down_at: nowLocal(), up_at: '', reason: '', fix: '', note: '' };
+    ? { id: d.id, machine: d.machine, down_at: d.down_at, up_at: d.up_at ?? (backUp ? saudiNow() : ''), reason: d.reason, fix: d.fix, note: d.note }
+    : { id: 0, machine: machines.value[0] ?? '', down_at: saudiNow(), up_at: '', reason: '', fix: '', note: '' };
 }
 const formHours = computed(() => {
   const f = downForm.value;
@@ -242,9 +248,9 @@ function removeDown() {
       <ErrorBox :error="formError" />
       <div class="field"><label class="label" for="dm">Machine</label><input id="dm" v-model="downForm.machine" class="input" list="machines" required maxlength="80" /></div>
       <div>
-        <div class="field"><label class="label" for="dd">Went down</label><input id="dd" v-model="downForm.down_at" class="input" type="datetime-local" required :max="nowLocal()" /></div>
+        <div class="field"><label class="label" for="dd">Went down</label><input id="dd" v-model="downForm.down_at" class="input" type="datetime-local" required :max="now" /></div>
         <div class="field">
-          <label class="label" for="du">Back up</label><input id="du" v-model="downForm.up_at" class="input" type="datetime-local" :min="downForm.down_at" :max="nowLocal()" />
+          <label class="label" for="du">Back up</label><input id="du" v-model="downForm.up_at" class="input" type="datetime-local" :min="downForm.down_at" :max="now" />
           <p class="hint">{{ formHours != null ? `Down ${hrs(formHours)}` : 'Leave empty while it is still down' }}</p>
         </div>
       </div>

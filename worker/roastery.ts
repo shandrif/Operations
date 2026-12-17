@@ -947,7 +947,6 @@ r.post('/samples/import', async (c) => {
 
 // ---------- maintenance ----------
 // Planned maintenance jobs (planned date against done date) and machine downtime. Machines are named freely.
-const saudiNow = () => new Date(Date.now() + 3 * 3_600_000).toISOString().slice(0, 16);
 const JOB_COLS = 'j.id, j.machine, j.job, j.planned_date, j.done_date, j.done_by, j.note, j.created_at, j.updated_at';
 const DOWN_COLS = 'd.id, d.machine, d.down_at, d.up_at, d.reason, d.fix, d.note, d.created_at, d.updated_at';
 const when = (v: unknown, field: string) => {
@@ -969,7 +968,8 @@ const jobBody = (b: Record<string, unknown>) => {
 const downBody = (b: Record<string, unknown>) => {
   const down = when(b.down_at, 'Went down');
   const up = b.up_at === null || b.up_at === undefined || b.up_at === '' ? null : when(b.up_at, 'Back up');
-  const now = saudiNow();
+  // A few minutes of slack, for a phone whose clock runs a little fast
+  const now = new Date(Date.now() + 3 * 3_600_000 + 5 * 60_000).toISOString().slice(0, 16);
   if (down > now) fail(400, 'Went down is in the future.');
   if (up && up > now) fail(400, 'Back up is in the future.');
   if (up && up <= down) fail(400, 'Back up must be after it went down.');
