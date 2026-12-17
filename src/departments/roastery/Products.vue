@@ -16,14 +16,14 @@ const roastedItems = computed(() => {
   return (stock.data.value?.items ?? []).filter((i) => groups.has(i.group_id)).map((i) => ({ id: i.id, name: i.name, active: i.active, unit: groups.get(i.group_id)!.unit }));
 });
 const itemName = (id: number | null) => roastedItems.value.find((i) => i.id === id)?.name ?? '';
-const blank = () => ({ id: 0, code: '', old_code: '', name: '', unit: 'kg' as Product['unit'], kg_per_unit: '' as string | number, active: true, stock_item_id: null as number | null });
+const blank = () => ({ id: 0, code: '', old_code: '', name: '', unit: 'kg' as Product['unit'], kg_per_unit: '' as string | number, active: true, stock_item_id: null as number | null, b2b: false });
 const form = ref<ReturnType<typeof blank> | null>(null);
 const formError = ref<string | null>(null);
 const busy = ref(false);
 
 function open(p?: Product) {
   formError.value = null;
-  form.value = p ? { id: p.id, code: p.code, old_code: p.old_code ?? '', name: p.name, unit: p.unit, kg_per_unit: p.kg_per_unit ?? '', active: !!p.active, stock_item_id: p.stock_item_id } : blank();
+  form.value = p ? { id: p.id, code: p.code, old_code: p.old_code ?? '', name: p.name, unit: p.unit, kg_per_unit: p.kg_per_unit ?? '', active: !!p.active, stock_item_id: p.stock_item_id, b2b: !!p.b2b } : blank();
 }
 async function save() {
   busy.value = true;
@@ -76,7 +76,7 @@ const weight = (p: Product) => (p.unit === 'kg' ? '1 kg' : p.kg_per_unit ? `${p.
           <td>{{ p.unit }}</td>
           <td class="text-ink-2">{{ weight(p) }}</td>
           <td :class="p.stock_item_id ? '' : 'text-ink-3'">{{ p.stock_item_id ? itemName(p.stock_item_id) : 'Not linked' }}</td>
-          <td><span :class="p.active ? 'badge badge-good' : 'badge'">{{ p.active ? 'In use' : 'Hidden' }}</span></td>
+          <td class="whitespace-nowrap"><span :class="p.active ? 'badge badge-good' : 'badge'">{{ p.active ? 'In use' : 'Hidden' }}</span><span v-if="p.b2b" class="badge badge-tan ml-1">B2B</span></td>
           <td class="text-right"><button class="btn btn-quiet btn-sm" @click="open(p)">Edit</button></td>
         </tr>
       </tbody>
@@ -111,7 +111,8 @@ const weight = (p: Product) => (p.unit === 'kg' ? '1 kg' : p.kg_per_unit ? `${p.
         <span v-if="linkMisfit" class="text-xs text-bad">{{ linkMisfit }}</span>
         <span v-else class="hint">What this product fills in Stock on hand. Its production then shows as unmatured there for 14 days.</span>
       </div>
-      <label v-if="form.id" class="mb-4 flex items-center gap-2 text-sm"><input v-model="form.active" type="checkbox" class="h-4 w-4 accent-ink" />Show in the production grid</label>
+      <label v-if="form.id" class="mb-2 flex items-center gap-2 text-sm"><input v-model="form.active" type="checkbox" class="h-4 w-4 accent-ink" />Show in the production grid</label>
+      <label class="mb-4 flex items-center gap-2 text-sm"><input v-model="form.b2b" type="checkbox" class="h-4 w-4 accent-ink" />B2B item: show it in the B2B tab, produced against sold</label>
       <div class="flex justify-end gap-2">
         <button type="button" class="btn btn-quiet" @click="form = null">Cancel</button>
         <button class="btn" :disabled="busy">{{ busy ? 'Saving…' : 'Save' }}</button>

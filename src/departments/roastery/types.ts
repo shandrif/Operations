@@ -12,6 +12,8 @@ export interface Product {
   sort_order: number;
   /** The roasted stock item this product fills, for the 14-day maturing count. */
   stock_item_id: number | null;
+  /** Shown in the B2B tab (produced against sold). */
+  b2b: number;
 }
 export interface Entry { date: string; product_id: number; quantity: number }
 export interface DayInfo { date: string; day_off: number; note: string }
@@ -150,3 +152,10 @@ export interface Downtime {
   created_by_name: string | null;
 }
 export interface MaintenanceData { jobs: MaintJob[]; downtime: Downtime[]; machines: string[] }
+
+export interface B2BData {
+  month: string;
+  products: { id: number; code: string; name: string; unit: 'kg' | 'pcs' | 'L'; b2b: number; active: number }[];
+  produced: { product_id: number; quantity: number }[];
+  sold: { product_id: number; quantity: number; updated_at: string }[];
+}

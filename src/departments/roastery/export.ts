@@ -9,7 +9,8 @@ import { summarise } from '../../../worker/batches-calc';
 import { maturingLots, maturingStock, producedAfter } from '../../../worker/maturing';
 import { restDays } from '../../../worker/packaging';
 import { downtimeHours, jobStatus } from '../../../worker/maintenance';
-import { STATUS_LABEL, daysOnHand, latestLevels, tons, utilisation, type DayInfo, type Entry, type Order, type Product, type Production, type Stock, type Week, type WeekReport, type BatchData, type Maturing, type PackingData, type PackMaterialsData, type GreenSample, RESULT_LABEL, type MaintenanceData, type MaintJob, type Downtime } from './types';
+import { b2bRows } from '../../../worker/b2b';
+import { STATUS_LABEL, daysOnHand, latestLevels, tons, utilisation, type DayInfo, type Entry, type Order, type Product, type Production, type Stock, type Week, type WeekReport, type BatchData, type Maturing, type PackingData, type PackMaterialsData, type GreenSample, RESULT_LABEL, type MaintenanceData, type MaintJob, type Downtime, type B2BData } from './types';
 
 interface GridRow { code: string; old: string; name: string; unit: string; total: number; days: Record<string, number> }
 
@@ -232,6 +233,25 @@ async function samplesSheet(from: string, to: string): Promise<ExportSheet> {
   };
 }
 
+/** B2B items: produced in the month against sold, and the difference. */
+async function b2bSheet(month: string): Promise<ExportSheet> {
+  const d = await api<B2BData>(`/roastery/b2b?month=${month}`);
+  const produced = Object.fromEntries(d.produced.map((p) => [p.product_id, p.quantity]));
+  const sold = Object.fromEntries(d.sold.map((s) => [s.product_id, s.quantity]));
+  return {
+    name: 'B2B',
+    rows: b2bRows(d.products, produced, sold),
+    columns: [
+      { header: 'SKU', value: (r) => r.product.code, width: 14 },
+      { header: 'Item', value: (r) => r.product.name, width: 44 },
+      { header: 'Unit', value: (r) => r.product.unit, width: 7 },
+      { header: 'Produced', value: (r) => r.produced, format: '#,##0.##', width: 12 },
+      { header: 'Sold', value: (r) => r.sold, format: '#,##0.##', width: 12 },
+      { header: 'Difference', value: (r) => r.difference, format: '+#,##0.##;-#,##0.##;0', width: 12 },
+    ],
+  };
+}
+
 /** Maintenance jobs planned or done within [from, to], and downtime that started within it. */
 async function maintenanceSheets(from: string, to: string): Promise<ExportSheet[]> {
   const { jobs, downtime } = await api<MaintenanceData>('/roastery/maintenance');
@@ -345,6 +365,7 @@ export async function roasterySheets(month: string): Promise<ExportSheet[]> {
       ],
     },
     { name: 'Green bean orders', rows: orders, columns: ORDER_COLUMNS },
+    await b2bSheet(month),
     await samplesSheet(`${month}-01`, addDays(`${shiftMonth(month, 1)}-01`, -1)),
     ...(await maintenanceSheets(`${month}-01`, addDays(`${shiftMonth(month, 1)}-01`, -1))),
     ...(await batchSheets(`${month}-01`, addDays(`${shiftMonth(month, 1)}-01`, -1))),

@@ -16,6 +16,7 @@ export const modules: Record<string, DepartmentModule> = {
     sections: [
       { key: '', label: 'Dashboard' },
       { key: 'production', label: 'Production' },
+      { key: 'b2b', label: 'B2B' },
       { key: 'batches', label: 'Roasting batches' },
       { key: 'stock', label: 'Stock on hand' },
       { key: 'maturing', label: 'Matured stock' },

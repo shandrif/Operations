@@ -75,11 +75,11 @@ r.post('/products', async (c) => {
   const max = await c.env.DB.prepare('SELECT COALESCE(MAX(sort_order), 0) + 1 AS n FROM roastery_products').first<{ n: number }>();
   try {
     const p = await c.env.DB.prepare(
-      'INSERT INTO roastery_products (code, old_code, name, unit, kg_per_unit, sort_order, stock_item_id) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *',
+      'INSERT INTO roastery_products (code, old_code, name, unit, kg_per_unit, sort_order, stock_item_id, b2b) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING *',
     )
-      .bind(code, text(b.old_code, 40) || null, name, unit, unit === 'kg' ? 1 : kg, max!.n, stockItem)
+      .bind(code, text(b.old_code, 40) || null, name, unit, unit === 'kg' ? 1 : kg, max!.n, stockItem, b.b2b ? 1 : 0)
       .first<{ id: number }>();
-    await log(c, 'create', 'product', p!.id, { name, code, stock_item_id: stockItem });
+    await log(c, 'create', 'product', p!.id, { name, code, stock_item_id: stockItem, b2b: !!b.b2b });
     return c.json({ product: p }, 201);
   } catch (e) {
     if (String(e).includes('UNIQUE')) fail(409, 'A product with that code already exists.');
@@ -98,14 +98,15 @@ r.patch('/products/:id', async (c) => {
   const kg = unit === 'kg' ? 1 : b.kg_per_unit !== undefined ? num(b.kg_per_unit, 'Weight per unit') : cur.kg_per_unit;
   const active = b.active !== undefined ? (b.active ? 1 : 0) : cur.active;
   const stockItem = await stockLink(c, b.stock_item_id !== undefined ? b.stock_item_id : cur.stock_item_id, unit, kg, cur.stock_item_id);
+  const b2b = b.b2b !== undefined ? (b.b2b ? 1 : 0) : cur.b2b;
   const p = await c.env.DB.prepare(
-    'UPDATE roastery_products SET name = ?, unit = ?, kg_per_unit = ?, active = ?, stock_item_id = ? WHERE id = ? RETURNING *',
+    'UPDATE roastery_products SET name = ?, unit = ?, kg_per_unit = ?, active = ?, stock_item_id = ?, b2b = ? WHERE id = ? RETURNING *',
   )
-    .bind(name, unit, kg, active, stockItem, id)
+    .bind(name, unit, kg, active, stockItem, b2b, id)
     .first();
   await log(c, 'update', 'product', id, {
-    before: { name: cur.name, unit: cur.unit, kg_per_unit: cur.kg_per_unit, active: !!cur.active, stock_item_id: cur.stock_item_id },
-    after: { name, unit, kg_per_unit: kg, active: !!active, stock_item_id: stockItem },
+    before: { name: cur.name, unit: cur.unit, kg_per_unit: cur.kg_per_unit, active: !!cur.active, stock_item_id: cur.stock_item_id, b2b: !!cur.b2b },
+    after: { name, unit, kg_per_unit: kg, active: !!active, stock_item_id: stockItem, b2b: !!b2b },
   });
   return c.json({ product: p });
 });
@@ -1051,6 +1052,61 @@ r.delete('/downtime/:id', async (c) => {
   await c.env.DB.prepare('DELETE FROM roastery_downtime WHERE id = ?').bind(id).run();
   await log(c, 'delete', 'downtime', id, before);
   return c.json({ ok: true });
+});
+
+// ---------- B2B ----------
+// Per month: how much of each product was produced (from daily production) and how much was sold (typed in).
+const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
+const monthParam = (v: unknown) => {
+  if (typeof v !== 'string' || !MONTH.test(v)) fail(400, 'Month must be YYYY-MM.');
+  return v as string;
+};
+
+r.get('/b2b', async (c) => {
+  const month = monthParam(c.req.query('month'));
+  const [products, produced, sold] = await c.env.DB.batch([
+    c.env.DB.prepare('SELECT id, code, name, unit, b2b, active FROM roastery_products ORDER BY sort_order, id'),
+    c.env.DB.prepare(
+      `SELECT product_id, SUM(quantity) AS quantity FROM roastery_production WHERE date BETWEEN ? AND ? GROUP BY product_id`,
+    ).bind(`${month}-01`, `${month}-31`),
+    c.env.DB.prepare('SELECT product_id, quantity, updated_at FROM roastery_b2b_sales WHERE month = ?').bind(month),
+  ]);
+  return c.json({ month, products: products.results, produced: produced.results, sold: sold.results });
+});
+
+// Saves the sold quantities typed for a month. Only the items sent change; a null quantity clears it.
+r.put('/b2b/:month', async (c) => {
+  const month = monthParam(c.req.param('month'));
+  if (month > saudiToday().slice(0, 7)) fail(400, 'That month has not started yet.');
+  const b = await body<{ sold?: { product_id?: unknown; quantity?: unknown }[] }>(c);
+  if (!Array.isArray(b.sold) || !b.sold.length) fail(400, 'Nothing to save.');
+  if (b.sold!.length > 500) fail(400, 'Too many items.');
+  const ids = new Set(
+    ((await c.env.DB.prepare('SELECT id FROM roastery_products').all<{ id: number }>()).results).map((p) => p.id),
+  );
+  const rows = b.sold!.map((x) => {
+    const id = Number(x.product_id);
+    if (!ids.has(id)) fail(400, 'Unknown product.');
+    return { product_id: id, quantity: num(x.quantity, 'Sold') };
+  });
+  const before = (await c.env.DB.prepare('SELECT product_id, quantity FROM roastery_b2b_sales WHERE month = ?').bind(month).all<{ product_id: number; quantity: number }>()).results;
+  const was = new Map(before.map((x) => [x.product_id, x.quantity]));
+  const changes = rows.filter((x) => (was.get(x.product_id) ?? null) !== x.quantity);
+  if (changes.length) {
+    const uid = c.get('user').id;
+    await c.env.DB.batch(
+      changes.map((x) =>
+        x.quantity == null
+          ? c.env.DB.prepare('DELETE FROM roastery_b2b_sales WHERE month = ? AND product_id = ?').bind(month, x.product_id)
+          : c.env.DB.prepare(
+              `INSERT INTO roastery_b2b_sales (month, product_id, quantity, updated_by) VALUES (?, ?, ?, ?)
+               ON CONFLICT (month, product_id) DO UPDATE SET quantity = excluded.quantity, updated_by = excluded.updated_by, updated_at = datetime('now')`,
+            ).bind(month, x.product_id, x.quantity, uid),
+      ),
+    );
+    await log(c, 'update', 'B2B sales', null, { month, changes: changes.map((x) => ({ product_id: x.product_id, before: was.get(x.product_id) ?? null, after: x.quantity })) });
+  }
+  return c.json({ saved: changes.length });
 });
 
 export default r;
