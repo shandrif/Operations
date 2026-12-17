@@ -1,4 +1,4 @@
-import { onBeforeUnmount, ref, watch, type WatchSource } from 'vue';
+import { ref, watch, type WatchSource } from 'vue';
 
 /** Load data from the API with loading and error state; reloads when a source changes. */
 export function useLoad<T>(load: () => Promise<T>, sources: WatchSource[] = []) {
@@ -17,17 +17,4 @@ export function useLoad<T>(load: () => Promise<T>, sources: WatchSource[] = []) 
   };
   watch(sources, reload, { immediate: true });
   return { data, error, reload };
-}
-
-/** Re-run a load every few seconds while the page is open and visible, so screens follow live entries. */
-export function usePoll(reload: () => unknown, ms = 15000) {
-  const timer = setInterval(() => {
-    if (document.visibilityState === 'visible') reload();
-  }, ms);
-  const onShow = () => document.visibilityState === 'visible' && reload();
-  document.addEventListener('visibilitychange', onShow);
-  onBeforeUnmount(() => {
-    clearInterval(timer);
-    document.removeEventListener('visibilitychange', onShow);
-  });
 }

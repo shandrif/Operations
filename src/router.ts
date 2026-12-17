@@ -11,8 +11,6 @@ const router = createRouter({
     { path: '/activity', component: () => import('./pages/Activity.vue') },
     { path: '/account', component: () => import('./pages/ChangePassword.vue') },
     { path: '/d/:slug/:section?', component: () => import('./pages/DepartmentHome.vue') },
-    // Rendered by App.vue without the shell; the route only stops the redirect below.
-    { path: '/count/:token', component: () => import('./pages/Count.vue') },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
 });

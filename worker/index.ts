@@ -27,8 +27,6 @@ import {
   type UserRow,
 } from './lib';
 import roastery from './roastery';
-import warehouse from './warehouse';
-import count from './count';
 import { daily, logEmail, sendMail, testMail, TEST_KINDS, type TestKind } from './notify';
 import { resetEmail, welcomeEmail } from './emails';
 
@@ -139,9 +137,6 @@ app.use('/users', requireAuth, requireAdmin);
 app.use('/audit', requireAuth);
 app.use('/overview', requireAuth, requireAdmin);
 app.route('/roastery', roastery);
-app.route('/warehouse', warehouse);
-// The warehouse count link works without signing in.
-app.route('/count', count);
 
 // ---------- departments ----------
 
