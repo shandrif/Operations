@@ -9,7 +9,8 @@ const r = new Hono<AppEnv>();
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const date = (v: unknown, field = 'Date') => {
-  if (typeof v !== 'string' || !DATE.test(v) || Number.isNaN(Date.parse(v))) fail(400, `${field} must be YYYY-MM-DD.`);
+  // Round-trip check, so impossible days like 2026-02-31 are refused too.
+  if (typeof v !== 'string' || !DATE.test(v) || new Date(`${v}T00:00:00Z`).toISOString().slice(0, 10) !== v) fail(400, `${field} must be YYYY-MM-DD.`);
   return v as string;
 };
 const num = (v: unknown, field: string, { allowNull = true, min = 0 } = {}) => {
@@ -481,6 +482,164 @@ r.delete('/updates/:id', async (c) => {
   if (!before) return fail(404, 'Update not found.');
   await c.env.DB.prepare('DELETE FROM roastery_factory_updates WHERE id = ?').bind(id).run();
   await log(c, 'delete', 'factory update', id, { ...before, sections: JSON.parse(before.sections) });
+  return c.json({ ok: true });
+});
+
+// ---------- roasting batches ----------
+// Day by day, machine by machine. Hours and labour sit beside the batches so the KPIs can be worked out.
+
+const MACHINE_COLS = 'id, name, batch_capacity_kg, batches_per_hour, active, sort_order, note';
+const machineBody = (b: Record<string, unknown>) => ({
+  name: str(b.name, 'Name', 80),
+  batch_capacity_kg: num(b.batch_capacity_kg, 'Batch capacity'),
+  batches_per_hour: num(b.batches_per_hour, 'Batches per hour'),
+  note: text(b.note, 300),
+});
+
+r.get('/batches', async (c) => {
+  const from = date(c.req.query('from'), 'From');
+  const to = date(c.req.query('to'), 'To');
+  if (to < from) fail(400, 'From must be before To.');
+  const [machines, days, batches, labour, beans] = await c.env.DB.batch([
+    c.env.DB.prepare(`SELECT ${MACHINE_COLS} FROM roastery_machines ORDER BY sort_order, id`),
+    c.env.DB.prepare(
+      `SELECT d.date, d.machine_id, d.planned_hours, d.running_hours, d.downtime_hours, d.downtime_reason, d.updated_at, u.name AS updated_by_name
+       FROM roastery_machine_days d LEFT JOIN users u ON u.id = d.updated_by WHERE d.date BETWEEN ? AND ? ORDER BY d.date`,
+    ).bind(from, to),
+    c.env.DB.prepare(
+      'SELECT id, date, machine_id, seq, bean, green_kg, roasted_kg, rejected, note FROM roastery_batches WHERE date BETWEEN ? AND ? ORDER BY date, machine_id, seq',
+    ).bind(from, to),
+    c.env.DB.prepare('SELECT date, people, labour_hours, note FROM roastery_labour_days WHERE date BETWEEN ? AND ? ORDER BY date').bind(from, to),
+    // Suggestions for the bean field: green stock items, then anything typed before.
+    c.env.DB.prepare(
+      `SELECT name FROM (
+         SELECT i.name, 0 AS k FROM roastery_stock_items i JOIN roastery_stock_groups g ON g.id = i.group_id WHERE g.kind = 'green' AND i.active = 1
+         UNION SELECT DISTINCT bean, 1 FROM roastery_batches WHERE bean <> ''
+       ) GROUP BY name ORDER BY MIN(k), name`,
+    ),
+  ]);
+  return c.json({
+    from,
+    to,
+    machines: machines.results,
+    machine_days: days.results,
+    batches: batches.results,
+    labour: labour.results,
+    beans: beans.results.map((x: any) => x.name),
+  });
+});
+
+r.post('/machines', async (c) => {
+  const m = machineBody(await body(c));
+  try {
+    const row = await c.env.DB.prepare(
+      `INSERT INTO roastery_machines (name, batch_capacity_kg, batches_per_hour, note, sort_order)
+       VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM roastery_machines)) RETURNING ${MACHINE_COLS}`,
+    )
+      .bind(m.name, m.batch_capacity_kg, m.batches_per_hour, m.note)
+      .first<{ id: number }>();
+    await log(c, 'create', 'machine', row!.id, m);
+    return c.json({ machine: row }, 201);
+  } catch (e) {
+    if (String(e).includes('UNIQUE')) fail(409, 'A machine with that name already exists.');
+    throw e;
+  }
+});
+
+r.patch('/machines/:id', async (c) => {
+  const id = Number(c.req.param('id'));
+  const before = await c.env.DB.prepare(`SELECT ${MACHINE_COLS} FROM roastery_machines WHERE id = ?`).bind(id).first<any>();
+  if (!before) return fail(404, 'Machine not found.');
+  const b = await body(c);
+  const m = { ...machineBody({ ...before, ...b }), active: (b.active ?? before.active) ? 1 : 0 };
+  try {
+    const row = await c.env.DB.prepare(
+      `UPDATE roastery_machines SET name = ?, batch_capacity_kg = ?, batches_per_hour = ?, note = ?, active = ? WHERE id = ? RETURNING ${MACHINE_COLS}`,
+    )
+      .bind(m.name, m.batch_capacity_kg, m.batches_per_hour, m.note, m.active, id)
+      .first();
+    await log(c, 'update', 'machine', id, { before, after: m });
+    return c.json({ machine: row });
+  } catch (e) {
+    if (String(e).includes('UNIQUE')) fail(409, 'A machine with that name already exists.');
+    throw e;
+  }
+});
+
+// Saves one machine's day: its hours and the full list of batches, replacing what was there.
+r.put('/batches/:date/:machine', async (c) => {
+  const d = date(c.req.param('date'));
+  const machineId = Number(c.req.param('machine'));
+  const machine = await c.env.DB.prepare('SELECT id, name FROM roastery_machines WHERE id = ?').bind(machineId).first<{ id: number; name: string }>();
+  if (!machine) return fail(404, 'Machine not found.');
+  const b = await body<{ planned_hours?: unknown; running_hours?: unknown; downtime_hours?: unknown; downtime_reason?: unknown; batches?: any[]; updated_at?: unknown }>(c);
+  if (!Array.isArray(b.batches)) fail(400, 'Batches are required.');
+  if (b.batches!.length > 200) fail(400, 'A machine can have at most 200 batches a day.');
+  const hours = {
+    planned_hours: num(b.planned_hours, 'Planned hours'),
+    running_hours: num(b.running_hours, 'Running hours'),
+    downtime_hours: num(b.downtime_hours, 'Downtime hours'),
+    downtime_reason: text(b.downtime_reason, 300),
+  };
+  for (const [k, v] of Object.entries(hours)) if (typeof v === 'number' && v > 24) fail(400, `${k.replace('_', ' ').replace(/^./, (x) => x.toUpperCase())} cannot be more than 24.`);
+  const batches = b.batches!.map((x, i) => ({
+    seq: i + 1,
+    bean: text(x?.bean, 120),
+    green_kg: num(x?.green_kg, `Green kg on batch ${i + 1}`),
+    roasted_kg: num(x?.roasted_kg, `Roasted kg on batch ${i + 1}`),
+    rejected: x?.rejected ? 1 : 0,
+    note: text(x?.note, 300),
+  }));
+
+  const [cur, oldBatches] = await c.env.DB.batch([
+    c.env.DB.prepare('SELECT planned_hours, running_hours, downtime_hours, downtime_reason, updated_at FROM roastery_machine_days WHERE date = ? AND machine_id = ?').bind(d, machineId),
+    c.env.DB.prepare('SELECT seq, bean, green_kg, roasted_kg, rejected, note FROM roastery_batches WHERE date = ? AND machine_id = ? ORDER BY seq').bind(d, machineId),
+  ]);
+  const before = cur.results[0] as any;
+  // The screen sends the updated_at it loaded; a newer save by someone else is not silently overwritten.
+  const seen = typeof b.updated_at === 'string' ? b.updated_at : null;
+  if (before && before.updated_at !== seen) fail(409, `Someone else saved ${machine.name} for this day after you opened it. Reload the page to see their changes.`);
+
+  const me = c.get('user').id;
+  const stmts = [
+    c.env.DB.prepare('DELETE FROM roastery_batches WHERE date = ? AND machine_id = ?').bind(d, machineId),
+    ...batches.map((x) =>
+      c.env.DB.prepare(
+        'INSERT INTO roastery_batches (date, machine_id, seq, bean, green_kg, roasted_kg, rejected, note, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      ).bind(d, machineId, x.seq, x.bean, x.green_kg, x.roasted_kg, x.rejected, x.note, me),
+    ),
+    c.env.DB.prepare(
+      `INSERT INTO roastery_machine_days (date, machine_id, planned_hours, running_hours, downtime_hours, downtime_reason, updated_by, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
+       ON CONFLICT(date, machine_id) DO UPDATE SET planned_hours = excluded.planned_hours, running_hours = excluded.running_hours,
+         downtime_hours = excluded.downtime_hours, downtime_reason = excluded.downtime_reason, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+    ).bind(d, machineId, hours.planned_hours, hours.running_hours, hours.downtime_hours, hours.downtime_reason, me),
+  ];
+  await c.env.DB.batch(stmts);
+  const saved = await c.env.DB.prepare('SELECT updated_at FROM roastery_machine_days WHERE date = ? AND machine_id = ?').bind(d, machineId).first<{ updated_at: string }>();
+  const { updated_at: _u, ...beforeHours } = before ?? {};
+  await log(c, 'update', 'roasting batches', machineId, {
+    date: d,
+    machine: machine.name,
+    before: { ...beforeHours, batches: oldBatches.results },
+    after: { ...hours, batches },
+  });
+  return c.json({ ok: true, updated_at: saved!.updated_at });
+});
+
+r.put('/labour/:date', async (c) => {
+  const d = date(c.req.param('date'));
+  const b = await body(c);
+  const after = { people: num(b.people, 'People'), labour_hours: num(b.labour_hours, 'Labour hours'), note: text(b.note, 300) };
+  const before = await c.env.DB.prepare('SELECT people, labour_hours, note FROM roastery_labour_days WHERE date = ?').bind(d).first();
+  await c.env.DB.prepare(
+    `INSERT INTO roastery_labour_days (date, people, labour_hours, note, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, datetime('now'))
+     ON CONFLICT(date) DO UPDATE SET people = excluded.people, labour_hours = excluded.labour_hours, note = excluded.note,
+       updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+  )
+    .bind(d, after.people, after.labour_hours, after.note, c.get('user').id)
+    .run();
+  await log(c, 'update', 'roasting labour', null, { date: d, before, after });
   return c.json({ ok: true });
 });
 

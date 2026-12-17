@@ -88,3 +88,10 @@ export function latestLevels(levels: StockLevel[]) {
 /** Product names are long ERP names; this shortens the common prefix for tables. */
 export const shortName = (n: string) =>
   n.replace(/^Roasted Coffee Beans\s*/i, '').replace(/^Roasted coffee\s*/i, '').replace(/^Roasted\s+/i, '').replace(/^\(|\)$/g, '').trim() || n;
+
+// ---------- roasting batches ----------
+export interface RoastMachine { id: number; name: string; batch_capacity_kg: number | null; batches_per_hour: number | null; active: number; sort_order: number; note: string }
+export interface RoastMachineDay { date: string; machine_id: number; planned_hours: number | null; running_hours: number | null; downtime_hours: number | null; downtime_reason: string; updated_at: string; updated_by_name: string | null }
+export interface RoastBatch { id: number; date: string; machine_id: number; seq: number; bean: string; green_kg: number | null; roasted_kg: number | null; rejected: number; note: string }
+export interface RoastLabour { date: string; people: number | null; labour_hours: number | null; note: string }
+export interface BatchData { from: string; to: string; machines: RoastMachine[]; machine_days: RoastMachineDay[]; batches: RoastBatch[]; labour: RoastLabour[]; beans: string[] }

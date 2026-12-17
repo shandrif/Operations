@@ -7,9 +7,10 @@ import Orders from './Orders.vue';
 import Weekly from './Weekly.vue';
 import Products from './Products.vue';
 import FactoryUpdates from './FactoryUpdates.vue';
+import Batches from './Batches.vue';
 
 const props = defineProps<{ section: string }>();
-const views: Record<string, unknown> = { '': Dashboard, production: ProductionView, stock: StockView, orders: Orders, weekly: Weekly, updates: FactoryUpdates, products: Products };
+const views: Record<string, unknown> = { '': Dashboard, production: ProductionView, batches: Batches, stock: StockView, orders: Orders, weekly: Weekly, updates: FactoryUpdates, products: Products };
 const view = computed(() => views[props.section] ?? Dashboard);
 </script>
 
