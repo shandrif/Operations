@@ -698,7 +698,7 @@ r.put('/labour/:date', async (c) => {
 });
 
 // ---------- packaging ----------
-// What was packed each day, for which product and from which roast date, and the packaging material it used.
+// What was packed each day, for which product and from which roast date, and packaging material stock counts.
 
 r.get('/packing', async (c) => {
   const from = date(c.req.query('from'), 'From');
@@ -757,26 +757,16 @@ const materialBody = (b: Record<string, unknown>) => ({
   note: text(b.note, 300),
 });
 
-// Materials, recipes, receipts and counts, and the packing that used material, so the stock can be worked out.
+// Materials and their stock counts. Stock is simply the latest count.
 r.get('/pack-materials', async (c) => {
-  const [materials, recipe, moves, lines, unset] = await c.env.DB.batch([
+  const [materials, moves] = await c.env.DB.batch([
     c.env.DB.prepare(`SELECT ${MATERIAL_COLS} FROM roastery_pack_materials ORDER BY sort_order, id`),
-    c.env.DB.prepare('SELECT product_id, material_id, per_unit, from_date FROM roastery_pack_recipe ORDER BY product_id, from_date'),
     c.env.DB.prepare(
       `SELECT m.id, m.material_id, m.date, m.kind, m.quantity, m.note, m.created_at, u.name AS created_by_name
        FROM roastery_pack_material_moves m LEFT JOIN users u ON u.id = m.created_by ORDER BY m.date, m.id`,
     ),
-    c.env.DB.prepare('SELECT date, product_id, quantity, roast_date FROM roastery_packing WHERE product_id IN (SELECT product_id FROM roastery_pack_recipe) ORDER BY date'),
-    // Products already packed with no materials set: their packing is not taken off stock yet.
-    c.env.DB.prepare('SELECT DISTINCT product_id FROM roastery_packing WHERE product_id NOT IN (SELECT product_id FROM roastery_pack_recipe)'),
   ]);
-  return c.json({
-    materials: materials.results,
-    recipe: recipe.results,
-    moves: moves.results,
-    lines: lines.results,
-    unset_packed: unset.results.map((x: any) => x.product_id),
-  });
+  return c.json({ materials: materials.results, moves: moves.results });
 });
 
 r.post('/pack-materials', async (c) => {
@@ -816,40 +806,6 @@ r.patch('/pack-materials/:id', async (c) => {
   }
 });
 
-// Sets one version of a product's recipe: how much of each material one unit uses, from a date on.
-// Saving the same date again replaces that version. Saving it empty means the product uses no packaging from then.
-r.put('/pack-recipe/:product', async (c) => {
-  const productId = Number(c.req.param('product'));
-  const product = await c.env.DB.prepare('SELECT id, name FROM roastery_products WHERE id = ?').bind(productId).first<{ id: number; name: string }>();
-  if (!product) return fail(404, 'Product not found.');
-  const b = await body<{ from?: unknown; items?: { material_id: unknown; per_unit: unknown }[] }>(c);
-  const from = date(b.from, 'Applies from');
-  if (!Array.isArray(b.items)) fail(400, 'Items are required.');
-  const materialIds = new Set(((await c.env.DB.prepare('SELECT id FROM roastery_pack_materials').all<{ id: number }>()).results).map((m) => m.id));
-  const items = new Map<number, number>();
-  for (const x of b.items!) {
-    const id = Number(x.material_id);
-    if (!materialIds.has(id)) fail(400, 'Unknown packaging material.');
-    const per = num(x.per_unit, 'Amount per unit');
-    if (per) items.set(id, per);
-  }
-  // Nothing typed for a product that was set before: it uses no packaging from this date (kept as zero amounts).
-  if (!items.size) {
-    const others = await c.env.DB.prepare('SELECT DISTINCT material_id FROM roastery_pack_recipe WHERE product_id = ?').bind(productId).all<{ material_id: number }>();
-    for (const o of others.results) items.set(o.material_id, 0);
-  }
-  const before = await c.env.DB.prepare('SELECT material_id, per_unit FROM roastery_pack_recipe WHERE product_id = ? AND from_date = ?').bind(productId, from).all();
-  await c.env.DB.batch([
-    c.env.DB.prepare('DELETE FROM roastery_pack_recipe WHERE product_id = ? AND from_date = ?').bind(productId, from),
-    ...[...items].map(([id, per]) =>
-      c.env.DB.prepare('INSERT INTO roastery_pack_recipe (product_id, from_date, material_id, per_unit) VALUES (?, ?, ?, ?)').bind(productId, from, id, per),
-    ),
-  ]);
-  const after = [...items].map(([material_id, per_unit]) => ({ material_id, per_unit }));
-  await log(c, 'update', 'packaging recipe', productId, { product: product.name, from, before: before.results, after });
-  return c.json({ ok: true });
-});
-
 // Today in Saudi Arabia (UTC+3, no daylight saving), where the roastery is.
 const saudiToday = () => new Date(Date.now() + 3 * 3_600_000).toISOString().slice(0, 10);
 
@@ -858,17 +814,15 @@ r.post('/pack-materials/:id/moves', async (c) => {
   const material = await c.env.DB.prepare('SELECT id, name FROM roastery_pack_materials WHERE id = ?').bind(id).first<{ id: number; name: string }>();
   if (!material) return fail(404, 'Material not found.');
   const b = await body(c);
-  const kind = String(b.kind);
-  if (kind !== 'received' && kind !== 'count') fail(400, 'Kind must be received or count.');
+  const kind = 'count';
   const move = { date: date(b.date), kind, quantity: num(b.quantity, 'Quantity', { allowNull: false })!, note: text(b.note, 300) };
-  if (kind === 'received' && move.quantity <= 0) fail(400, 'Quantity received must be more than 0.');
   if (move.date > saudiToday()) fail(400, 'The date is in the future.');
   const row = await c.env.DB.prepare(
     'INSERT INTO roastery_pack_material_moves (material_id, date, kind, quantity, note, created_by) VALUES (?, ?, ?, ?, ?, ?) RETURNING id',
   )
     .bind(id, move.date, move.kind, move.quantity, move.note, c.get('user').id)
     .first<{ id: number }>();
-  await log(c, kind === 'count' ? 'count' : 'receive', 'packaging material', id, { material: material.name, ...move });
+  await log(c, 'count', 'packaging material', id, { material: material.name, ...move });
   return c.json({ id: row!.id }, 201);
 });
 

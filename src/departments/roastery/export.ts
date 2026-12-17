@@ -7,7 +7,7 @@ import { activitySheet } from '@/activity';
 import { defaultTitle, updateRows, type FactoryUpdate } from '../../../worker/factory-update';
 import { summarise } from '../../../worker/batches-calc';
 import { maturingLots, maturingStock, producedAfter } from '../../../worker/maturing';
-import { materialStock, restDays } from '../../../worker/packaging';
+import { restDays } from '../../../worker/packaging';
 import { STATUS_LABEL, daysOnHand, latestLevels, tons, utilisation, type DayInfo, type Entry, type Order, type Product, type Production, type Stock, type Week, type WeekReport, type BatchData, type Maturing, type PackingData, type PackMaterialsData } from './types';
 
 interface GridRow { code: string; old: string; name: string; unit: string; total: number; days: Record<string, number> }
@@ -166,7 +166,7 @@ async function batchSheets(from: string, to: string): Promise<ExportSheet[]> {
   ];
 }
 
-/** Packing within [from, to], line by line, and packaging material in stock today. */
+/** Packing within [from, to], line by line, and the latest count of each packaging material. */
 async function packSheets(from: string, to: string): Promise<ExportSheet[]> {
   const [d, m, { products }] = await Promise.all([
     api<PackingData>(`/roastery/packing?from=${from}&to=${to}`),
@@ -175,7 +175,9 @@ async function packSheets(from: string, to: string): Promise<ExportSheet[]> {
   ]);
   const product = new Map(products.map((p) => [p.id, p]));
   const date = (v: string | null) => (v ? new Date(`${v}T00:00:00`) : null);
-  const materials = m.materials.filter((x) => x.active).map((x) => ({ ...x, ...materialStock(x.id, m.moves, m.lines, m.recipe) }));
+  const last = new Map<number, (typeof m.moves)[number]>();
+  for (const x of m.moves) if (x.kind === 'count') last.set(x.material_id, x);
+  const materials = m.materials.filter((x) => x.active).map((x) => ({ ...x, count: last.get(x.id) ?? null }));
   return [
     {
       name: 'Packing',
@@ -197,13 +199,11 @@ async function packSheets(from: string, to: string): Promise<ExportSheet[]> {
       rows: materials,
       columns: [
         { header: 'Material', value: (x) => x.name, width: 30 },
-        { header: 'Stock now', value: (x) => x.stock, format: '#,##0.##', width: 12 },
+        { header: 'Stock', value: (x) => x.count?.quantity ?? null, format: '#,##0.##', width: 12 },
         { header: 'Unit', value: (x) => x.unit, width: 8 },
+        { header: 'Counted on', value: (x) => date(x.count?.date ?? null), format: 'dd-mmm-yyyy', width: 13 },
+        { header: 'Counted by', value: (x) => x.count?.created_by_name ?? '', width: 18 },
         { header: 'Low at', value: (x) => x.low_level, format: '#,##0', width: 9 },
-        { header: 'Last count', value: (x) => date(x.counted_on), format: 'dd-mmm-yyyy', width: 13 },
-        { header: 'Counted', value: (x) => (x.counted_on ? x.counted : null), format: '#,##0.##', width: 10 },
-        { header: 'Received since', value: (x) => x.received, format: '#,##0.##', width: 14 },
-        { header: 'Used since', value: (x) => x.used, format: '#,##0.##', width: 12 },
       ],
     },
   ];

@@ -107,11 +107,4 @@ export interface PackingLineRow { id: number; date: string; seq: number; product
 export interface PackingData { from: string; to: string; lines: PackingLineRow[]; days: { date: string; updated_at: string }[] }
 export interface PackMaterial { id: number; name: string; unit: string; low_level: number | null; active: number; sort_order: number; note: string }
 export interface PackMove { id: number; material_id: number; date: string; kind: 'received' | 'count'; quantity: number; note: string; created_at: string; created_by_name: string | null }
-export interface PackMaterialsData {
-  materials: PackMaterial[];
-  recipe: { product_id: number; material_id: number; per_unit: number; from_date: string }[];
-  moves: PackMove[];
-  lines: { date: string; product_id: number; quantity: number; roast_date: string | null }[];
-  /** Products already packed that have no materials set. */
-  unset_packed: number[];
-}
+export interface PackMaterialsData { materials: PackMaterial[]; moves: PackMove[] }
