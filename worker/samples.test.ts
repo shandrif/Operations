@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { newRows, parseDate, parseResult, readSheet, sheetKey } from './samples';
+import { newRows, uploadNew, parseDate, parseResult, readSheet, sheetKey } from './samples';
 
 const TODAY = '2026-12-17';
 
@@ -97,6 +97,19 @@ describe('newRows', () => {
     expect(newRows(['a', 'a'], [])).toEqual([true, true]);
     expect(newRows(['a', 'a'], ['a', 'a'])).toEqual([false, false]);
     expect(newRows(['a', 'a', 'a'], ['a'])).toEqual([false, true, true]);
+  });
+});
+
+describe('uploadNew', () => {
+  const row = { origin: 'Kenya AA', supplier: 'X', lot: '', process: 'washed', received_date: '2026-12-10', sheet_date: '10/12/2026' };
+  it('treats a sample entered by hand with the same details as already here, one for one', () => {
+    const hand = { ...row, sheet_key: null };
+    expect(uploadNew([row, row], [hand])).toEqual([false, true]);
+    expect(uploadNew([row], [{ ...hand, received_date: '2026-12-11' }])).toEqual([true]);
+  });
+  it('keeps matching an uploaded sample by its sheet row after its details are changed in the app', () => {
+    const up = { ...row, received_date: '2026-12-01', origin: 'Kenya AA Nyeri', sheet_key: sheetKey(row) };
+    expect(uploadNew([row], [up])).toEqual([false]);
   });
 });
 

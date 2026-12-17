@@ -7,7 +7,7 @@ import { api } from '@/api';
 import { useLoad } from '@/load';
 import { fmt, fmtDate, todayLocal } from '@/format';
 import { readSheetFile } from '@/sheetFile';
-import { newRows, readSheet, sheetKey, type ReadSample } from '../../../worker/samples';
+import { readSheet, uploadNew, type ReadSample } from '../../../worker/samples';
 import ErrorBox from '@/components/ErrorBox.vue';
 import Modal from '@/components/Modal.vue';
 import StatCard from '@/components/StatCard.vue';
@@ -109,8 +109,7 @@ async function pickFile(e: Event) {
   busy.value = true;
   try {
     const { samples: read, missing } = readSheet(await readSheetFile(file), todayLocal());
-    const stored = samples.value.flatMap((s) => (s.sheet_key ? [s.sheet_key] : []));
-    const isNew = newRows(read.map(sheetKey), stored);
+    const isNew = uploadNew(read, samples.value);
     upload.value = { file: file.name, rows: read.map((s, i) => ({ ...s, duplicate: !isNew[i] })), missing };
   } catch (e) {
     formError.value = (e as Error).message;

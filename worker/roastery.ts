@@ -4,7 +4,7 @@ import { audit, body, fail, requireAuth, str, type AppEnv, type Ctx } from './li
 import { checkLowStock } from './notify';
 import { cleanSections, type Section } from './factory-update';
 import { MATURING_DAYS, toItemUnit } from './maturing';
-import { LIMITS, RESULTS, newRows, sheetKey } from './samples';
+import { LIMITS, RESULTS, sheetKey, uploadNew } from './samples';
 
 
 const r = new Hono<AppEnv>();
@@ -914,17 +914,18 @@ r.delete('/samples/:id', async (c) => {
 r.post('/samples/import', async (c) => {
   const b = await body<{ rows?: Record<string, unknown>[]; file?: unknown }>(c);
   if (!Array.isArray(b.rows) || !b.rows.length) fail(400, 'No samples to import.');
-  if (b.rows!.length > 2000) fail(400, 'At most 2,000 samples at a time.');
+  if (b.rows!.length > 5000) fail(400, 'At most 5,000 rows at a time.');
   const rows = b.rows!.map((x, i) => {
     try {
       const s = sampleBody(x);
-      return { s, key: sheetKey({ ...s, sheet_date: text(x.sheet_date, LIMITS.sheet_date) }) };
+      const sheet_date = text(x.sheet_date, LIMITS.sheet_date);
+      return { s, sheet_date, key: sheetKey({ ...s, sheet_date }) };
     } catch (e) {
       return fail(400, `Sheet row ${Number(x.row) || i + 1}: ${(e as Error).message}`);
     }
   });
-  const stored = (await c.env.DB.prepare('SELECT sheet_key FROM roastery_green_samples WHERE sheet_key IS NOT NULL').all<{ sheet_key: string }>()).results;
-  const isNew = newRows(rows.map((x) => x.key), stored.map((x) => x.sheet_key));
+  const stored = (await c.env.DB.prepare('SELECT origin, supplier, lot, process, received_date, sheet_key FROM roastery_green_samples').all<any>()).results;
+  const isNew = uploadNew(rows.map((x) => ({ ...x.s, sheet_date: x.sheet_date })), stored);
   const freshRows = rows.filter((_, i) => isNew[i]);
   const fresh = freshRows.map((x) => x.s);
   if (fresh.length) await c.env.DB.batch(freshRows.map((x) => insertSample(c, x.s, x.key)));

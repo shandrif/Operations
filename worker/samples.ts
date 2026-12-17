@@ -147,3 +147,18 @@ export function newRows(keys: string[], stored: string[]): boolean[] {
     return !n;
   });
 }
+
+type Keyed = Pick<SampleRow, 'origin' | 'supplier' | 'lot' | 'process' | 'received_date'>;
+const contentKey = (s: Keyed) => [s.origin, s.supplier, s.lot, s.process, s.received_date].map(norm).join('|');
+
+/**
+ * Which rows of an uploaded sheet are new. A row is already here when it was uploaded before (same sheetKey), or,
+ * failing that, when a sample entered by hand has the same origin, supplier, lot, process and received date.
+ */
+export function uploadNew(rows: (Keyed & Pick<ReadSample, 'sheet_date'>)[], stored: (Keyed & { sheet_key: string | null })[]): boolean[] {
+  const isNew = newRows(rows.map(sheetKey), stored.flatMap((s) => (s.sheet_key ? [s.sheet_key] : [])));
+  const left = isNew.flatMap((n, i) => (n ? [i] : []));
+  const byHand = newRows(left.map((i) => contentKey(rows[i])), stored.filter((s) => !s.sheet_key).map(contentKey));
+  left.forEach((i, j) => (isNew[i] = byHand[j]));
+  return isNew;
+}
