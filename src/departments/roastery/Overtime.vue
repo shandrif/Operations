@@ -20,7 +20,9 @@ const lines = computed(() => data.value?.lines ?? []);
 const total = computed(() => lines.value.reduce((s, l) => s + l.hours, 0));
 const people = computed(() => overtimeByEmployee(lines.value));
 const most = computed(() => people.value[0]?.hours ?? 0);
-const h = (n: number) => fmt(n, n % 1 ? 2 : 0).replace(/(\.\d)0$/, '$1');
+const h = (n: number) => fmt(n, places(n)).replace(/(\.\d)0$/, '$1');
+// Hours are in quarter steps: 0, 1 or 2 decimals, so the cards match the table
+const places = (n: number) => (Number.isInteger(n) ? 0 : Number.isInteger(Math.round(n * 1000) / 100) ? 1 : 2);
 
 // ---------- form ----------
 interface Form { id: number; name: string; employee_id: string; date: string; hours: string | number; reason: string; max: string }
@@ -33,11 +35,11 @@ function open(l?: OvertimeLine) {
   const date = month.value === max.slice(0, 7) ? max : `${month.value}-01`;
   form.value = l ? { id: l.id, name: l.name, employee_id: l.employee_id, date: l.date, hours: l.hours, reason: l.reason, max } : { id: 0, name: '', employee_id: '', date, hours: '', reason: '', max };
 }
-// Picking a name used before fills in that person's employee ID.
+// Picking a name used before fills in that person's employee ID (replacing one filled for an earlier name).
 function nameChanged() {
   const f = form.value!;
   const p = data.value?.people.find((x) => x.name.toLowerCase() === f.name.trim().toLowerCase());
-  if (p && !f.employee_id) f.employee_id = p.employee_id;
+  if (p) f.employee_id = p.employee_id;
 }
 async function run(fn: () => Promise<unknown>) {
   busy.value = true;
@@ -81,9 +83,9 @@ function remove() {
 
   <template v-if="data">
     <div class="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-3">
-      <StatCard label="Overtime hours" :value="total" :decimals="total % 1 ? 1 : 0" unit="h" :detail="`${fmt(lines.length)} ${lines.length === 1 ? 'entry' : 'entries'} in ${fmtMonth(month)}`" />
+      <StatCard label="Overtime hours" :value="total" :decimals="places(total)" unit="h" :detail="`${fmt(lines.length)} ${lines.length === 1 ? 'entry' : 'entries'} in ${fmtMonth(month)}`" />
       <StatCard label="Employees" :value="people.length" detail="With overtime this month" />
-      <StatCard label="Most hours" :value="most" :decimals="most % 1 ? 1 : 0" unit="h" :detail="people[0] ? people[0].name : 'No overtime yet'" />
+      <StatCard label="Most hours" :value="most" :decimals="places(most)" unit="h" :detail="people[0] ? people[0].name : 'No overtime yet'" />
     </div>
 
     <div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_300px]">

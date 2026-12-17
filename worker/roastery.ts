@@ -1130,7 +1130,8 @@ r.get('/overtime', async (c) => {
        WHERE o.date BETWEEN ? AND ? ORDER BY o.date DESC, o.id DESC`,
     ).bind(`${month}-01`, `${month}-31`),
     // Everyone who has had overtime, so the form can fill the ID from the name
-    c.env.DB.prepare('SELECT name, employee_id FROM roastery_overtime GROUP BY employee_id ORDER BY MAX(date) DESC'),
+    // MAX() in the select list makes SQLite take name and employee_id from each person's latest line
+    c.env.DB.prepare('SELECT name, employee_id, MAX(date) AS last FROM roastery_overtime GROUP BY UPPER(TRIM(employee_id)) ORDER BY last DESC'),
   ]);
   return c.json({ month, lines: lines.results, people: people.results });
 });

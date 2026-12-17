@@ -4,7 +4,7 @@ import { computed, ref } from 'vue';
 import { Pencil, Plus } from 'lucide-vue-next';
 import { api } from '@/api';
 import { useLoad } from '@/load';
-import { fmt, fmtDate, saudiNow } from '@/format';
+import { fmtDate, saudiNow } from '@/format';
 import { GAS_UNITS, gasHistory } from '../../../worker/gas';
 import ErrorBox from '@/components/ErrorBox.vue';
 import Modal from '@/components/Modal.vue';
@@ -14,7 +14,9 @@ import type { GasReadingRow } from './types';
 const { data, error, reload } = useLoad(() => api<{ readings: GasReadingRow[] }>('/roastery/gas'));
 const readings = computed(() => gasHistory(data.value?.readings ?? []));
 const latest = computed(() => readings.value[0]);
-const amount = (n: number, unit: string) => `${fmt(n, n % 1 ? 1 : 0)}${unit === '%' ? '%' : ` ${unit}`}`;
+// Up to 3 decimals, as typed, without trailing zeros
+const nf = new Intl.NumberFormat('en-US', { maximumFractionDigits: 3 });
+const amount = (n: number, unit: string) => `${nf.format(n)}${unit === '%' ? '%' : ` ${unit}`}`;
 const signed = (n: number, unit: string) => (n > 0 ? `+${amount(n, unit)}` : amount(n, unit));
 const daysAgo = computed(() => {
   if (!latest.value) return null;
@@ -72,7 +74,7 @@ const unitLabel: Record<string, string> = { kg: 'kg', L: 'litres', '%': '% of th
       <div class="card card-pad flex min-h-[116px] flex-col">
         <p class="text-[13px] text-ink-2">Since the reading before</p>
         <p class="mt-2 text-[30px] leading-none font-medium tabular-nums">{{ latest?.change != null ? signed(latest.change, latest.unit) : '—' }}</p>
-        <p class="mt-auto pt-2 text-[13px] text-ink-3">{{ latest?.change != null ? (latest.change > 0 ? 'Refilled' : 'Used') : 'Needs two readings' }}</p>
+        <p class="mt-auto pt-2 text-[13px] text-ink-3">{{ latest?.change != null ? (latest.change > 0 ? 'Refilled' : latest.change < 0 ? 'Used' : 'No change') : 'Needs two readings' }}</p>
       </div>
       <StatCard label="Last reading" :value="daysAgo" :unit="daysAgo === 1 ? 'day ago' : 'days ago'" :detail="latest ? fmtDate(latest.date) : 'Add the first reading'" />
     </div>

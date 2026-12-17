@@ -294,7 +294,7 @@ async function maintenanceSheets(from: string, to: string): Promise<ExportSheet[
 async function overtimeSheet(from: string, to: string): Promise<ExportSheet> {
   const months = [...new Set([from.slice(0, 7), to.slice(0, 7)])];
   const all = await Promise.all(months.map((m) => api<OvertimeData>(`/roastery/overtime?month=${m}`)));
-  const rows = all.flatMap((d) => d.lines).filter((l) => l.date >= from && l.date <= to).reverse();
+  const rows = all.flatMap((d) => d.lines).filter((l) => l.date >= from && l.date <= to).sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
   return {
     name: 'Overtime',
     rows,
