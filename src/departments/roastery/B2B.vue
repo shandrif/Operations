@@ -40,7 +40,7 @@ const soldNow = computed(() => {
 
 const produced = computed(() => Object.fromEntries((data.value?.produced ?? []).map((p) => [p.product_id, p.quantity])) as Record<number, number>);
 // Rows use what is typed, so the difference updates as you type; items with saved sales stay even if no longer B2B.
-const rows = computed(() => b2bRows(data.value?.products ?? [], produced.value, soldNow.value).filter((r) => r.product.b2b || saved.value[r.product.id] != null));
+const rows = computed(() => b2bRows(data.value?.products ?? [], produced.value, soldNow.value, saved.value));
 const totals = computed(() => b2bTotals(rows.value));
 const hasB2B = computed(() => (data.value?.products ?? []).some((p) => p.b2b));
 

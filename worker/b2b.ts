@@ -4,10 +4,18 @@
 export interface B2BProduct { id: number; code: string; name: string; unit: 'kg' | 'pcs' | 'L'; b2b: number }
 export interface B2BRow<P extends B2BProduct = B2BProduct> { product: P; produced: number; sold: number | null; difference: number | null }
 
-/** One row per B2B item, plus any other item that has sales saved for the month (so nothing typed disappears). */
-export function b2bRows<P extends B2BProduct>(products: P[], produced: Record<number, number>, sold: Record<number, number>): B2BRow<P>[] {
+/**
+ * One row per B2B item, plus any other item that has sales saved for the month (`saved`, by default the same as
+ * `sold`), so an item no longer marked B2B keeps its row while its sales are being changed or cleared.
+ */
+export function b2bRows<P extends B2BProduct>(
+  products: P[],
+  produced: Record<number, number>,
+  sold: Record<number, number>,
+  saved: Record<number, number> = sold,
+): B2BRow<P>[] {
   return products
-    .filter((p) => p.b2b || sold[p.id] != null)
+    .filter((p) => p.b2b || saved[p.id] != null)
     .map((p) => {
       const made = produced[p.id] ?? 0;
       const s = sold[p.id] ?? null;

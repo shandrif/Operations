@@ -18,6 +18,10 @@ describe('b2bRows', () => {
     const rows = b2bRows([P(1, 'kg', 0), P(2, 'kg', 0), P(3, 'kg')], { 1: 10, 2: 5 }, { 2: 4 });
     expect(rows.map((r) => r.product.id)).toEqual([2, 3]);
   });
+  it('keeps a row for saved sales while they are being cleared', () => {
+    const rows = b2bRows([P(2, 'kg', 0)], { 2: 5 }, {}, { 2: 4 });
+    expect(rows).toEqual([{ product: P(2, 'kg', 0), produced: 5, sold: null, difference: null }]);
+  });
 });
 
 describe('b2bTotals', () => {
