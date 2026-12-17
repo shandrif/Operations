@@ -39,3 +39,11 @@ export function weekLabel(sunday: string, withYear = false) {
   const { year, week } = weekNumber(sunday);
   return withYear ? `Week ${week} ${year}` : `Week ${week}`;
 }
+
+/** Now in the user's time zone, as YYYY-MM-DDTHH:MM (what a datetime-local input holds). */
+export function nowLocal() {
+  const d = new Date();
+  return `${todayLocal()}T${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+/** "3 Dec, 09:00" for a YYYY-MM-DDTHH:MM value. */
+export const fmtDateTime = (s: string) => `${fmtDay(s.slice(0, 10))}, ${s.slice(11, 16)}`;

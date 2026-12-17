@@ -23,6 +23,7 @@ export const modules: Record<string, DepartmentModule> = {
       { key: 'pack-stock', label: 'Packaging stock' },
       { key: 'orders', label: 'Green bean orders' },
       { key: 'samples', label: 'Green bean samples' },
+      { key: 'maintenance', label: 'Maintenance' },
       { key: 'weekly', label: 'Weekly report' },
       { key: 'updates', label: 'Factory update' },
       { key: 'products', label: 'Products' },

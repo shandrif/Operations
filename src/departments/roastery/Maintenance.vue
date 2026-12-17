@@ -1,0 +1,264 @@
+<script setup lang="ts">
+// Maintenance: planned jobs against the day they were done, and each time a machine was down.
+import { computed, ref } from 'vue';
+import { Pencil, Plus } from 'lucide-vue-next';
+import { api } from '@/api';
+import { useLoad } from '@/load';
+import { fmt, fmtDate, fmtDateTime, nowLocal, todayLocal } from '@/format';
+import { downtimeHours, jobStatus, type JobKind } from '../../../worker/maintenance';
+import ErrorBox from '@/components/ErrorBox.vue';
+import Modal from '@/components/Modal.vue';
+import StatCard from '@/components/StatCard.vue';
+import type { Downtime, MaintenanceData, MaintJob } from './types';
+
+const { data, error, reload } = useLoad(() => api<MaintenanceData>('/roastery/maintenance'));
+const today = todayLocal();
+const now = nowLocal();
+const month = today.slice(0, 7);
+
+// ---------- jobs ----------
+const jobs = computed(() => (data.value?.jobs ?? []).map((j) => ({ ...j, status: jobStatus(j.planned_date, j.done_date, today) })));
+const overdue = computed(() => jobs.value.filter((j) => j.status.kind === 'overdue').length);
+const dueSoon = computed(() => jobs.value.filter((j) => !j.done_date && j.status.kind !== 'overdue' && j.status.days <= 7).length);
+const done = computed(() => jobs.value.filter((j) => j.done_date));
+const onTime = computed(() => done.value.filter((j) => j.status.kind === 'done').length);
+
+type JobFilter = 'open' | 'done' | 'all';
+const jobFilter = ref<JobFilter>('open');
+const jobFilters: { key: JobFilter; label: string }[] = [
+  { key: 'open', label: 'Open' },
+  { key: 'done', label: 'Done' },
+  { key: 'all', label: 'All' },
+];
+// Open jobs soonest first (overdue on top); done jobs most recent first.
+const shownJobs = computed(() => {
+  const open = jobs.value.filter((j) => !j.done_date).sort((a, b) => a.planned_date.localeCompare(b.planned_date));
+  const closed = done.value.slice().sort((a, b) => b.done_date!.localeCompare(a.done_date!));
+  return jobFilter.value === 'open' ? open : jobFilter.value === 'done' ? closed : [...open, ...closed];
+});
+const tone: Record<JobKind, string> = { done: 'badge badge-good', late: 'badge badge-bad', overdue: 'badge badge-bad', due: 'badge badge-tan', upcoming: 'badge' };
+
+// ---------- downtime ----------
+const downtime = computed(() =>
+  (data.value?.downtime ?? []).map((d) => ({ ...d, hours: downtimeHours(d.down_at, d.up_at ?? now) })),
+);
+const stillDown = computed(() => downtime.value.filter((d) => !d.up_at));
+const thisMonth = computed(() => downtime.value.filter((d) => d.down_at.slice(0, 7) === month));
+const monthHours = computed(() => thisMonth.value.reduce((s, d) => s + d.hours, 0));
+const byMachine = computed(() => {
+  const m = new Map<string, number>();
+  for (const d of thisMonth.value) m.set(d.machine, (m.get(d.machine) ?? 0) + d.hours);
+  return [...m].sort((a, b) => b[1] - a[1]);
+});
+const hrs = (h: number) => `${fmt(h, h % 1 ? 1 : 0)} h`;
+
+// Machine names to pick from: the roasters, then any other name used before.
+const machines = computed(() => [...new Set([...(data.value?.machines ?? []), ...(data.value?.jobs ?? []).map((j) => j.machine), ...(data.value?.downtime ?? []).map((d) => d.machine)])]);
+
+const busy = ref(false);
+const formError = ref<string | null>(null);
+async function run(fn: () => Promise<unknown>) {
+  busy.value = true;
+  formError.value = null;
+  try {
+    await fn();
+    jobForm.value = null;
+    downForm.value = null;
+    await reload();
+  } catch (e) {
+    formError.value = (e as Error).message;
+  } finally {
+    busy.value = false;
+  }
+}
+
+// ---------- job form ----------
+interface JobForm { id: number; machine: string; job: string; planned_date: string; done_date: string; done_by: string; note: string }
+const jobForm = ref<JobForm | null>(null);
+function openJob(j?: MaintJob, markDone = false) {
+  formError.value = null;
+  jobForm.value = j
+    ? { id: j.id, machine: j.machine, job: j.job, planned_date: j.planned_date, done_date: j.done_date ?? (markDone ? today : ''), done_by: j.done_by, note: j.note }
+    : { id: 0, machine: machines.value[0] ?? '', job: '', planned_date: today, done_date: '', done_by: '', note: '' };
+}
+function saveJob() {
+  const f = jobForm.value!;
+  const body = { machine: f.machine, job: f.job, planned_date: f.planned_date, done_date: f.done_date || null, done_by: f.done_by, note: f.note };
+  return run(() => (f.id ? api(`/roastery/maint-jobs/${f.id}`, { method: 'PATCH', body }) : api('/roastery/maint-jobs', { body })));
+}
+function removeJob() {
+  const f = jobForm.value!;
+  if (confirm(`Delete the job ${f.job}?`)) run(() => api(`/roastery/maint-jobs/${f.id}`, { method: 'DELETE' }));
+}
+
+// ---------- downtime form ----------
+interface DownForm { id: number; machine: string; down_at: string; up_at: string; reason: string; fix: string; note: string }
+const downForm = ref<DownForm | null>(null);
+function openDown(d?: Downtime, backUp = false) {
+  formError.value = null;
+  downForm.value = d
+    ? { id: d.id, machine: d.machine, down_at: d.down_at, up_at: d.up_at ?? (backUp ? nowLocal() : ''), reason: d.reason, fix: d.fix, note: d.note }
+    : { id: 0, machine: machines.value[0] ?? '', down_at: nowLocal(), up_at: '', reason: '', fix: '', note: '' };
+}
+const formHours = computed(() => {
+  const f = downForm.value;
+  return f && f.down_at && f.up_at && f.up_at > f.down_at ? downtimeHours(f.down_at, f.up_at) : null;
+});
+function saveDown() {
+  const f = downForm.value!;
+  const body = { machine: f.machine, down_at: f.down_at, up_at: f.up_at || null, reason: f.reason, fix: f.fix, note: f.note };
+  return run(() => (f.id ? api(`/roastery/downtime/${f.id}`, { method: 'PATCH', body }) : api('/roastery/downtime', { body })));
+}
+function removeDown() {
+  const f = downForm.value!;
+  if (confirm(`Delete this downtime of ${f.machine}?`)) run(() => api(`/roastery/downtime/${f.id}`, { method: 'DELETE' }));
+}
+</script>
+
+<template>
+  <ErrorBox :error="error" />
+
+  <template v-if="data">
+    <div class="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
+      <StatCard label="Overdue jobs" :value="overdue" :detail="overdue ? 'Past their planned date' : 'Nothing overdue'" :tone="overdue ? 'bad' : 'good'" />
+      <StatCard label="Due in 7 days" :value="dueSoon" detail="Planned jobs coming up" />
+      <StatCard label="Done on time" :value="done.length ? Math.round((onTime / done.length) * 100) : null" unit="%" :detail="done.length ? `${fmt(onTime)} of ${fmt(done.length)} done jobs` : 'No jobs done yet'" />
+      <StatCard
+        label="Downtime this month"
+        :value="Math.round(monthHours * 10) / 10"
+        :decimals="monthHours % 1 ? 1 : 0"
+        unit="h"
+        :detail="stillDown.length ? `${stillDown.map((d) => d.machine).join(', ')} still down` : `${fmt(thisMonth.length)} ${thisMonth.length === 1 ? 'stop' : 'stops'}`"
+        :tone="stillDown.length ? 'bad' : undefined"
+      />
+    </div>
+
+    <!-- jobs -->
+    <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <h2 class="text-[17px] font-medium">Maintenance jobs</h2>
+        <div class="no-scrollbar flex overflow-x-auto rounded-[10px] border border-line-strong bg-card p-0.5" role="group" aria-label="Jobs to show">
+          <button v-for="f in jobFilters" :key="f.key" class="h-8 shrink-0 rounded-lg px-3 text-[13px] transition-colors" :class="jobFilter === f.key ? 'bg-ink text-white' : 'text-ink-2 hover:bg-raised'" @click="jobFilter = f.key">{{ f.label }}</button>
+        </div>
+      </div>
+      <button class="btn" @click="openJob()"><Plus :size="16" :stroke-width="1.5" />Add job</button>
+    </div>
+    <section class="card relative mb-8 overflow-x-auto">
+      <table class="table min-w-[820px] text-[13px]">
+        <thead>
+          <tr><th>Machine</th><th>Job</th><th>Planned</th><th>Done</th><th>Status</th><th>Done by</th><th class="w-10"><span class="sr-only">Edit</span></th></tr>
+        </thead>
+        <tbody>
+          <tr v-for="j in shownJobs" :key="j.id">
+            <td class="whitespace-nowrap">{{ j.machine }}</td>
+            <td class="whitespace-normal">
+              <span class="text-sm">{{ j.job }}</span>
+              <p v-if="j.note" class="max-w-sm text-ink-3">{{ j.note }}</p>
+            </td>
+            <td class="whitespace-nowrap text-ink-2">{{ fmtDate(j.planned_date) }}</td>
+            <td class="whitespace-nowrap text-ink-2">
+              <template v-if="j.done_date">{{ fmtDate(j.done_date) }}</template>
+              <button v-else class="btn btn-quiet btn-sm" @click="openJob(j, true)">Mark done</button>
+            </td>
+            <td><span :class="tone[j.status.kind]">{{ j.status.label }}</span></td>
+            <td>{{ j.done_by }}</td>
+            <td><button class="btn btn-quiet btn-icon btn-sm border-0" :aria-label="`Edit ${j.job}`" @click="openJob(j)"><Pencil :size="16" :stroke-width="1.5" /></button></td>
+          </tr>
+          <tr v-if="!shownJobs.length">
+            <td colspan="7" class="text-ink-3">{{ jobs.length ? (jobFilter === 'open' ? 'No open jobs' : 'No jobs done yet') : 'No jobs yet. Add the maintenance you plan for each machine.' }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- downtime -->
+    <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h2 class="text-[17px] font-medium">Machine downtime</h2>
+        <p v-if="byMachine.length" class="text-[13px] text-ink-2">This month: <template v-for="([m, h], i) in byMachine" :key="m">{{ i ? ' · ' : '' }}{{ m }} {{ hrs(h) }}</template></p>
+      </div>
+      <button class="btn" @click="openDown()"><Plus :size="16" :stroke-width="1.5" />Log downtime</button>
+    </div>
+    <section class="card relative overflow-x-auto">
+      <table class="table min-w-[900px] text-[13px]">
+        <thead>
+          <tr><th>Machine</th><th>Went down</th><th>Back up</th><th class="num">Hours down</th><th>Reason</th><th>What fixed it</th><th class="w-10"><span class="sr-only">Edit</span></th></tr>
+        </thead>
+        <tbody>
+          <tr v-for="d in downtime" :key="d.id">
+            <td class="whitespace-nowrap">{{ d.machine }}</td>
+            <td class="whitespace-nowrap text-ink-2">{{ fmtDateTime(d.down_at) }}</td>
+            <td class="whitespace-nowrap text-ink-2">
+              <template v-if="d.up_at">{{ fmtDateTime(d.up_at) }}</template>
+              <button v-else class="btn btn-quiet btn-sm" @click="openDown(d, true)">Back up now</button>
+            </td>
+            <td class="num">
+              <span class="text-sm font-medium" :class="!d.up_at && 'text-bad'">{{ hrs(d.hours) }}</span>
+              <p v-if="!d.up_at" class="text-bad">Still down</p>
+            </td>
+            <td class="whitespace-normal">
+              {{ d.reason }}
+              <p v-if="d.note" class="max-w-xs text-ink-3">{{ d.note }}</p>
+            </td>
+            <td class="whitespace-normal">{{ d.fix }}</td>
+            <td><button class="btn btn-quiet btn-icon btn-sm border-0" :aria-label="`Edit downtime of ${d.machine}`" @click="openDown(d)"><Pencil :size="16" :stroke-width="1.5" /></button></td>
+          </tr>
+          <tr v-if="!downtime.length">
+            <td colspan="7" class="text-ink-3">No downtime logged. Log each time a machine stops.</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <datalist id="machines"><option v-for="m in machines" :key="m" :value="m" /></datalist>
+  </template>
+
+  <Modal v-if="jobForm" :title="jobForm.id ? 'Edit job' : 'Add maintenance job'" @close="jobForm = null">
+    <form @submit.prevent="saveJob">
+      <ErrorBox :error="formError" />
+      <div class="grid grid-cols-2 gap-x-3">
+        <div class="field"><label class="label" for="jm">Machine</label><input id="jm" v-model="jobForm.machine" class="input" list="machines" required maxlength="80" /></div>
+        <div class="field"><label class="label" for="jp">Planned date</label><input id="jp" v-model="jobForm.planned_date" class="input" type="date" required /></div>
+      </div>
+      <div class="field"><label class="label" for="jj">Job</label><input id="jj" v-model="jobForm.job" class="input" required maxlength="200" placeholder="For example Chaff collector cleaning" /></div>
+      <div class="grid grid-cols-2 gap-x-3">
+        <div class="field"><label class="label" for="jd">Done on</label><input id="jd" v-model="jobForm.done_date" class="input" type="date" :max="today" /><p class="hint">Leave empty until it is done</p></div>
+        <div class="field"><label class="label" for="jb">Done by</label><input id="jb" v-model="jobForm.done_by" class="input" maxlength="80" /></div>
+      </div>
+      <div class="field"><label class="label" for="jn">Note</label><input id="jn" v-model="jobForm.note" class="input" maxlength="500" placeholder="Optional" /></div>
+      <div class="flex items-center justify-between gap-2">
+        <button v-if="jobForm.id" type="button" class="btn btn-quiet text-bad" :disabled="busy" @click="removeJob">Delete</button>
+        <span v-else />
+        <div class="flex gap-2">
+          <button type="button" class="btn btn-quiet" @click="jobForm = null">Cancel</button>
+          <button class="btn" :disabled="busy">{{ busy ? 'Saving…' : 'Save' }}</button>
+        </div>
+      </div>
+    </form>
+  </Modal>
+
+  <Modal v-if="downForm" :title="downForm.id ? 'Edit downtime' : 'Log downtime'" @close="downForm = null">
+    <form @submit.prevent="saveDown">
+      <ErrorBox :error="formError" />
+      <div class="field"><label class="label" for="dm">Machine</label><input id="dm" v-model="downForm.machine" class="input" list="machines" required maxlength="80" /></div>
+      <div>
+        <div class="field"><label class="label" for="dd">Went down</label><input id="dd" v-model="downForm.down_at" class="input" type="datetime-local" required :max="nowLocal()" /></div>
+        <div class="field">
+          <label class="label" for="du">Back up</label><input id="du" v-model="downForm.up_at" class="input" type="datetime-local" :min="downForm.down_at" :max="nowLocal()" />
+          <p class="hint">{{ formHours != null ? `Down ${hrs(formHours)}` : 'Leave empty while it is still down' }}</p>
+        </div>
+      </div>
+      <div class="field"><label class="label" for="dr">Reason</label><input id="dr" v-model="downForm.reason" class="input" required maxlength="300" placeholder="For example Burner did not ignite" /></div>
+      <div class="field"><label class="label" for="df">What fixed it</label><input id="df" v-model="downForm.fix" class="input" maxlength="300" placeholder="Optional" /></div>
+      <div class="field"><label class="label" for="dn">Note</label><input id="dn" v-model="downForm.note" class="input" maxlength="500" placeholder="Optional" /></div>
+      <div class="flex items-center justify-between gap-2">
+        <button v-if="downForm.id" type="button" class="btn btn-quiet text-bad" :disabled="busy" @click="removeDown">Delete</button>
+        <span v-else />
+        <div class="flex gap-2">
+          <button type="button" class="btn btn-quiet" @click="downForm = null">Cancel</button>
+          <button class="btn" :disabled="busy">{{ busy ? 'Saving…' : 'Save' }}</button>
+        </div>
+      </div>
+    </form>
+  </Modal>
+</template>

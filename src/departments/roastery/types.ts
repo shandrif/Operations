@@ -128,3 +128,25 @@ export interface GreenSample {
   created_by_name: string | null;
 }
 export const RESULT_LABEL: Record<GreenSample['result'], string> = { pending: 'Pending', approved: 'Approved', not_approved: 'Not approved' };
+
+export interface MaintJob {
+  id: number;
+  machine: string;
+  job: string;
+  planned_date: string;
+  done_date: string | null;
+  done_by: string;
+  note: string;
+  created_by_name: string | null;
+}
+export interface Downtime {
+  id: number;
+  machine: string;
+  down_at: string;
+  up_at: string | null;
+  reason: string;
+  fix: string;
+  note: string;
+  created_by_name: string | null;
+}
+export interface MaintenanceData { jobs: MaintJob[]; downtime: Downtime[]; machines: string[] }

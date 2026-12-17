@@ -5,6 +5,7 @@ import { checkLowStock } from './notify';
 import { cleanSections, type Section } from './factory-update';
 import { MATURING_DAYS, toItemUnit } from './maturing';
 import { LIMITS, RESULTS, sheetKey, uploadNew } from './samples';
+import { dateTime } from './maintenance';
 
 
 const r = new Hono<AppEnv>();
@@ -942,6 +943,114 @@ r.post('/samples/import', async (c) => {
     samples: fresh.map((x, i) => [ids[i], x.s.origin, x.s.supplier, x.s.lot, x.s.received_date, x.s.result, x.s.cupping_score]),
   });
   return c.json({ added: fresh.length, skipped: rows.length - fresh.length });
+});
+
+// ---------- maintenance ----------
+// Planned maintenance jobs (planned date against done date) and machine downtime. Machines are named freely.
+const saudiNow = () => new Date(Date.now() + 3 * 3_600_000).toISOString().slice(0, 16);
+const JOB_COLS = 'j.id, j.machine, j.job, j.planned_date, j.done_date, j.done_by, j.note, j.created_at, j.updated_at';
+const DOWN_COLS = 'd.id, d.machine, d.down_at, d.up_at, d.reason, d.fix, d.note, d.created_at, d.updated_at';
+const when = (v: unknown, field: string) => {
+  if (typeof v !== 'string' || !dateTime(v)) fail(400, `${field} must be a date and time.`);
+  return v as string;
+};
+const jobBody = (b: Record<string, unknown>) => {
+  const done = b.done_date === null || b.done_date === undefined || b.done_date === '' ? null : date(b.done_date, 'Done date');
+  if (done && done > saudiToday()) fail(400, 'The done date is in the future.');
+  return {
+    machine: str(b.machine, 'Machine', 80),
+    job: str(b.job, 'Job', 200),
+    planned_date: date(b.planned_date, 'Planned date'),
+    done_date: done,
+    done_by: text(b.done_by, 80),
+    note: text(b.note, 500),
+  };
+};
+const downBody = (b: Record<string, unknown>) => {
+  const down = when(b.down_at, 'Went down');
+  const up = b.up_at === null || b.up_at === undefined || b.up_at === '' ? null : when(b.up_at, 'Back up');
+  const now = saudiNow();
+  if (down > now) fail(400, 'Went down is in the future.');
+  if (up && up > now) fail(400, 'Back up is in the future.');
+  if (up && up <= down) fail(400, 'Back up must be after it went down.');
+  return { machine: str(b.machine, 'Machine', 80), down_at: down, up_at: up, reason: str(b.reason, 'Reason', 300), fix: text(b.fix, 300), note: text(b.note, 500) };
+};
+
+r.get('/maintenance', async (c) => {
+  const [jobs, downtime, machines] = await c.env.DB.batch([
+    c.env.DB.prepare(`SELECT ${JOB_COLS}, u.name AS created_by_name FROM roastery_maint_jobs j LEFT JOIN users u ON u.id = j.created_by ORDER BY j.planned_date DESC, j.id DESC`),
+    c.env.DB.prepare(`SELECT ${DOWN_COLS}, u.name AS created_by_name FROM roastery_downtime d LEFT JOIN users u ON u.id = d.created_by ORDER BY d.down_at DESC, d.id DESC`),
+    c.env.DB.prepare('SELECT name FROM roastery_machines WHERE active = 1 ORDER BY sort_order, id'),
+  ]);
+  return c.json({ jobs: jobs.results, downtime: downtime.results, machines: (machines.results as { name: string }[]).map((m) => m.name) });
+});
+
+r.post('/maint-jobs', async (c) => {
+  const j = jobBody(await body(c));
+  const row = await c.env.DB.prepare(
+    `INSERT INTO roastery_maint_jobs (machine, job, planned_date, done_date, done_by, note, created_by) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+  )
+    .bind(j.machine, j.job, j.planned_date, j.done_date, j.done_by, j.note, c.get('user').id)
+    .first<{ id: number }>();
+  await log(c, 'create', 'maintenance job', row!.id, j);
+  return c.json({ id: row!.id }, 201);
+});
+
+r.patch('/maint-jobs/:id', async (c) => {
+  const id = Number(c.req.param('id'));
+  const before = await c.env.DB.prepare(`SELECT ${JOB_COLS} FROM roastery_maint_jobs j WHERE j.id = ?`).bind(id).first<any>();
+  if (!before) return fail(404, 'Job not found.');
+  const j = jobBody({ ...before, ...(await body(c)) });
+  await c.env.DB.prepare(
+    `UPDATE roastery_maint_jobs SET machine = ?, job = ?, planned_date = ?, done_date = ?, done_by = ?, note = ?, updated_at = datetime('now') WHERE id = ?`,
+  )
+    .bind(j.machine, j.job, j.planned_date, j.done_date, j.done_by, j.note, id)
+    .run();
+  await log(c, 'update', 'maintenance job', id, { before, after: j });
+  return c.json({ ok: true });
+});
+
+r.delete('/maint-jobs/:id', async (c) => {
+  const id = Number(c.req.param('id'));
+  const before = await c.env.DB.prepare(`SELECT ${JOB_COLS} FROM roastery_maint_jobs j WHERE j.id = ?`).bind(id).first();
+  if (!before) return fail(404, 'Job not found.');
+  await c.env.DB.prepare('DELETE FROM roastery_maint_jobs WHERE id = ?').bind(id).run();
+  await log(c, 'delete', 'maintenance job', id, before);
+  return c.json({ ok: true });
+});
+
+r.post('/downtime', async (c) => {
+  const d = downBody(await body(c));
+  const row = await c.env.DB.prepare(
+    `INSERT INTO roastery_downtime (machine, down_at, up_at, reason, fix, note, created_by) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+  )
+    .bind(d.machine, d.down_at, d.up_at, d.reason, d.fix, d.note, c.get('user').id)
+    .first<{ id: number }>();
+  await log(c, 'create', 'downtime', row!.id, d);
+  return c.json({ id: row!.id }, 201);
+});
+
+r.patch('/downtime/:id', async (c) => {
+  const id = Number(c.req.param('id'));
+  const before = await c.env.DB.prepare(`SELECT ${DOWN_COLS} FROM roastery_downtime d WHERE d.id = ?`).bind(id).first<any>();
+  if (!before) return fail(404, 'Downtime not found.');
+  const d = downBody({ ...before, ...(await body(c)) });
+  await c.env.DB.prepare(
+    `UPDATE roastery_downtime SET machine = ?, down_at = ?, up_at = ?, reason = ?, fix = ?, note = ?, updated_at = datetime('now') WHERE id = ?`,
+  )
+    .bind(d.machine, d.down_at, d.up_at, d.reason, d.fix, d.note, id)
+    .run();
+  await log(c, 'update', 'downtime', id, { before, after: d });
+  return c.json({ ok: true });
+});
+
+r.delete('/downtime/:id', async (c) => {
+  const id = Number(c.req.param('id'));
+  const before = await c.env.DB.prepare(`SELECT ${DOWN_COLS} FROM roastery_downtime d WHERE d.id = ?`).bind(id).first();
+  if (!before) return fail(404, 'Downtime not found.');
+  await c.env.DB.prepare('DELETE FROM roastery_downtime WHERE id = ?').bind(id).run();
+  await log(c, 'delete', 'downtime', id, before);
+  return c.json({ ok: true });
 });
 
 export default r;

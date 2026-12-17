@@ -22,8 +22,8 @@ const mod = computed(() => (data.value ? modules[data.value.department.slug] : u
 // The ink pill slides under the active tab
 const tabs = ref<HTMLElement | null>(null);
 const pill = reactive({ x: 0, w: 0 });
-watch([section, tabs], async () => {
-  await nextTick();
+watch([section, tabs], () => nextTick(placeTabs));
+function placeTabs() {
   const on = tabs.value?.querySelector<HTMLElement>('[data-on]');
   pill.x = on ? on.offsetLeft : 0;
   pill.w = on ? on.offsetWidth : 0;
@@ -32,7 +32,7 @@ watch([section, tabs], async () => {
   if (nav && on && (on.offsetLeft < nav.scrollLeft || on.offsetLeft + on.offsetWidth > nav.scrollLeft + nav.clientWidth))
     nav.scrollTo({ left: on.offsetLeft - (nav.clientWidth - on.offsetWidth) / 2 });
   edges();
-});
+}
 
 // When tabs run past the edge, that edge fades out, so it reads as more to scroll to. The wheel scrolls it sideways.
 const fade = reactive({ left: false, right: false });
@@ -52,8 +52,8 @@ const tabMask = computed(() => {
   const g = `linear-gradient(to right, ${fade.left ? 'transparent, #000 40px' : '#000'}, ${fade.right ? '#000 calc(100% - 40px), transparent' : '#000'})`;
   return { maskImage: g, WebkitMaskImage: g };
 });
-window.addEventListener('resize', edges);
-onBeforeUnmount(() => window.removeEventListener('resize', edges));
+window.addEventListener('resize', placeTabs);
+onBeforeUnmount(() => window.removeEventListener('resize', placeTabs));
 
 const showExport = ref(false);
 const month = ref(todayLocal().slice(0, 7));

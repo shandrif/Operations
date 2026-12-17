@@ -8,7 +8,8 @@ import { defaultTitle, updateRows, type FactoryUpdate } from '../../../worker/fa
 import { summarise } from '../../../worker/batches-calc';
 import { maturingLots, maturingStock, producedAfter } from '../../../worker/maturing';
 import { restDays } from '../../../worker/packaging';
-import { STATUS_LABEL, daysOnHand, latestLevels, tons, utilisation, type DayInfo, type Entry, type Order, type Product, type Production, type Stock, type Week, type WeekReport, type BatchData, type Maturing, type PackingData, type PackMaterialsData, type GreenSample, RESULT_LABEL } from './types';
+import { downtimeHours, jobStatus } from '../../../worker/maintenance';
+import { STATUS_LABEL, daysOnHand, latestLevels, tons, utilisation, type DayInfo, type Entry, type Order, type Product, type Production, type Stock, type Week, type WeekReport, type BatchData, type Maturing, type PackingData, type PackMaterialsData, type GreenSample, RESULT_LABEL, type MaintenanceData, type MaintJob, type Downtime } from './types';
 
 interface GridRow { code: string; old: string; name: string; unit: string; total: number; days: Record<string, number> }
 
@@ -231,6 +232,43 @@ async function samplesSheet(from: string, to: string): Promise<ExportSheet> {
   };
 }
 
+/** Maintenance jobs planned or done within [from, to], and downtime that started within it. */
+async function maintenanceSheets(from: string, to: string): Promise<ExportSheet[]> {
+  const { jobs, downtime } = await api<MaintenanceData>('/roastery/maintenance');
+  const today = todayLocal();
+  const inRange = (d: string | null) => !!d && d >= from && d <= to;
+  const asDay = (d: string) => new Date(`${d}T00:00:00`);
+  const asTime = (t: string) => new Date(`${t}:00`);
+  return [
+    {
+      name: 'Maintenance jobs',
+      rows: jobs.filter((j) => inRange(j.planned_date) || inRange(j.done_date)).reverse(),
+      columns: [
+        { header: 'Machine', value: (j: MaintJob) => j.machine, width: 18 },
+        { header: 'Job', value: (j: MaintJob) => j.job, width: 36 },
+        { header: 'Planned', value: (j: MaintJob) => asDay(j.planned_date), format: 'dd-mmm-yyyy', width: 13 },
+        { header: 'Done', value: (j: MaintJob) => (j.done_date ? asDay(j.done_date) : null), format: 'dd-mmm-yyyy', width: 13 },
+        { header: 'Status', value: (j: MaintJob) => jobStatus(j.planned_date, j.done_date, today).label, width: 18 },
+        { header: 'Done by', value: (j: MaintJob) => j.done_by, width: 16 },
+        { header: 'Note', value: (j: MaintJob) => j.note, width: 36 },
+      ],
+    },
+    {
+      name: 'Machine downtime',
+      rows: downtime.filter((d) => inRange(d.down_at.slice(0, 10))).reverse(),
+      columns: [
+        { header: 'Machine', value: (d: Downtime) => d.machine, width: 18 },
+        { header: 'Went down', value: (d: Downtime) => asTime(d.down_at), format: 'dd-mmm-yyyy hh:mm', width: 18 },
+        { header: 'Back up', value: (d: Downtime) => (d.up_at ? asTime(d.up_at) : 'Still down'), format: 'dd-mmm-yyyy hh:mm', width: 18 },
+        { header: 'Hours down', value: (d: Downtime) => (d.up_at ? downtimeHours(d.down_at, d.up_at) : null), format: '0.0', width: 11 },
+        { header: 'Reason', value: (d: Downtime) => d.reason, width: 32 },
+        { header: 'What fixed it', value: (d: Downtime) => d.fix, width: 32 },
+        { header: 'Note', value: (d: Downtime) => d.note, width: 30 },
+      ],
+    },
+  ];
+}
+
 export async function roasterySheets(month: string): Promise<ExportSheet[]> {
   const [{ products }, prod, stock, { orders }, { weeks }, mat] = await Promise.all([
     api<{ products: Product[] }>('/roastery/products'),
@@ -308,6 +346,7 @@ export async function roasterySheets(month: string): Promise<ExportSheet[]> {
     },
     { name: 'Green bean orders', rows: orders, columns: ORDER_COLUMNS },
     await samplesSheet(`${month}-01`, addDays(`${shiftMonth(month, 1)}-01`, -1)),
+    ...(await maintenanceSheets(`${month}-01`, addDays(`${shiftMonth(month, 1)}-01`, -1))),
     ...(await batchSheets(`${month}-01`, addDays(`${shiftMonth(month, 1)}-01`, -1))),
     ...(await packSheets(`${month}-01`, addDays(`${shiftMonth(month, 1)}-01`, -1))),
     await updatesSheet(`${month}-01`, addDays(`${shiftMonth(month, 1)}-01`, -1)),
@@ -441,6 +480,7 @@ export async function roasteryWeekSheets(sunday: string): Promise<ExportSheet[]>
     },
     { name: 'Orders due', rows: r.orders, columns: ORDER_COLUMNS },
     await samplesSheet(sunday, saturday),
+    ...(await maintenanceSheets(sunday, saturday)),
     ...(await batchSheets(sunday, saturday)),
     ...(await packSheets(sunday, saturday)),
     await updatesSheet(sunday, saturday),
