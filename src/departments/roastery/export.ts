@@ -145,7 +145,7 @@ async function batchSheets(from: string, to: string): Promise<ExportSheet[]> {
     },
     {
       name: 'Roasting KPIs',
-      rows: [...sum.machines.filter((m) => m.batches || m.running_hours).map((m) => kpiRow(m.name, m)), kpiRow('Total', sum.total)],
+      rows: [...sum.machines.filter((m) => m.batches || m.running_hours || m.planned_hours || m.downtime_hours).map((m) => kpiRow(m.name, m)), kpiRow('Total', sum.total)],
       columns: [
         { header: 'Machine', value: (x) => x.label, width: 16 },
         { header: 'Batches', value: (x) => x.batches, width: 9 },

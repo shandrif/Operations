@@ -43,7 +43,7 @@ const sum = computed(() => (data.value ? summarise(data.value.machines, data.val
 // Machines that are active or did something in the period.
 const machineRows = computed(() => {
   const active = new Set((data.value?.machines ?? []).filter((m) => m.active).map((m) => m.id));
-  return (sum.value?.machines ?? []).filter((m) => active.has(m.machine_id) || m.batches || m.running_hours);
+  return (sum.value?.machines ?? []).filter((m) => active.has(m.machine_id) || m.batches || m.running_hours || m.planned_hours || m.downtime_hours);
 });
 const pct = (v: number | null) => (v == null ? '—' : `${fmt(v, 0)}%`);
 const one = (v: number | null) => fmt(v, 1);

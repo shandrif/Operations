@@ -488,6 +488,8 @@ r.delete('/updates/:id', async (c) => {
 // ---------- roasting batches ----------
 // Day by day, machine by machine. Hours and labour sit beside the batches so the KPIs can be worked out.
 
+// A save's version stamp: the time to the millisecond plus a random part, so two saves never share one.
+const saveToken = () => `${new Date().toISOString()} ${crypto.randomUUID().slice(0, 8)}`;
 const MACHINE_COLS = 'id, name, batch_capacity_kg, batches_per_hour, active, sort_order, note';
 const machineBody = (b: Record<string, unknown>) => ({
   name: str(b.name, 'Name', 80),
@@ -509,7 +511,7 @@ r.get('/batches', async (c) => {
     c.env.DB.prepare(
       'SELECT id, date, machine_id, seq, bean, green_kg, roasted_kg, rejected, note FROM roastery_batches WHERE date BETWEEN ? AND ? ORDER BY date, machine_id, seq',
     ).bind(from, to),
-    c.env.DB.prepare('SELECT date, people, labour_hours, note FROM roastery_labour_days WHERE date BETWEEN ? AND ? ORDER BY date').bind(from, to),
+    c.env.DB.prepare('SELECT date, people, labour_hours, note, updated_at FROM roastery_labour_days WHERE date BETWEEN ? AND ? ORDER BY date').bind(from, to),
     // Suggestions for the bean field: green stock items, then anything typed before.
     c.env.DB.prepare(
       `SELECT name FROM (
@@ -596,27 +598,29 @@ r.put('/batches/:date/:machine', async (c) => {
     c.env.DB.prepare('SELECT seq, bean, green_kg, roasted_kg, rejected, note FROM roastery_batches WHERE date = ? AND machine_id = ? ORDER BY seq').bind(d, machineId),
   ]);
   const before = cur.results[0] as any;
-  // The screen sends the updated_at it loaded; a newer save by someone else is not silently overwritten.
+  // The screen sends the updated_at it loaded. The write is guarded inside one transaction: the hours row only
+  // changes if it still carries that value, and the batches only change if the hours row now carries this save's
+  // token, so a newer save by someone else is never silently overwritten.
   const seen = typeof b.updated_at === 'string' ? b.updated_at : null;
-  if (before && before.updated_at !== seen) fail(409, `Someone else saved ${machine.name} for this day after you opened it. Reload the page to see their changes.`);
-
+  const token = saveToken();
   const me = c.get('user').id;
-  const stmts = [
-    c.env.DB.prepare('DELETE FROM roastery_batches WHERE date = ? AND machine_id = ?').bind(d, machineId),
-    ...batches.map((x) =>
-      c.env.DB.prepare(
-        'INSERT INTO roastery_batches (date, machine_id, seq, bean, green_kg, roasted_kg, rejected, note, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      ).bind(d, machineId, x.seq, x.bean, x.green_kg, x.roasted_kg, x.rejected, x.note, me),
-    ),
+  const mine = 'EXISTS (SELECT 1 FROM roastery_machine_days WHERE date = ? AND machine_id = ? AND updated_at = ?)';
+  const res = await c.env.DB.batch([
     c.env.DB.prepare(
       `INSERT INTO roastery_machine_days (date, machine_id, planned_hours, running_hours, downtime_hours, downtime_reason, updated_by, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(date, machine_id) DO UPDATE SET planned_hours = excluded.planned_hours, running_hours = excluded.running_hours,
-         downtime_hours = excluded.downtime_hours, downtime_reason = excluded.downtime_reason, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
-    ).bind(d, machineId, hours.planned_hours, hours.running_hours, hours.downtime_hours, hours.downtime_reason, me),
-  ];
-  await c.env.DB.batch(stmts);
-  const saved = await c.env.DB.prepare('SELECT updated_at FROM roastery_machine_days WHERE date = ? AND machine_id = ?').bind(d, machineId).first<{ updated_at: string }>();
+         downtime_hours = excluded.downtime_hours, downtime_reason = excluded.downtime_reason, updated_by = excluded.updated_by, updated_at = excluded.updated_at
+       WHERE roastery_machine_days.updated_at IS ?`,
+    ).bind(d, machineId, hours.planned_hours, hours.running_hours, hours.downtime_hours, hours.downtime_reason, me, token, seen),
+    c.env.DB.prepare(`DELETE FROM roastery_batches WHERE date = ? AND machine_id = ? AND ${mine}`).bind(d, machineId, d, machineId, token),
+    ...batches.map((x) =>
+      c.env.DB.prepare(
+        `INSERT INTO roastery_batches (date, machine_id, seq, bean, green_kg, roasted_kg, rejected, note, updated_by) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${mine}`,
+      ).bind(d, machineId, x.seq, x.bean, x.green_kg, x.roasted_kg, x.rejected, x.note, me, d, machineId, token),
+    ),
+  ]);
+  if (!res[0].meta.changes) return fail(409, `Someone else saved ${machine.name} for this day after you opened it. Reload the page to see their changes.`);
   const { updated_at: _u, ...beforeHours } = before ?? {};
   await log(c, 'update', 'roasting batches', machineId, {
     date: d,
@@ -624,23 +628,27 @@ r.put('/batches/:date/:machine', async (c) => {
     before: { ...beforeHours, batches: oldBatches.results },
     after: { ...hours, batches },
   });
-  return c.json({ ok: true, updated_at: saved!.updated_at });
+  return c.json({ ok: true, updated_at: token });
 });
 
 r.put('/labour/:date', async (c) => {
   const d = date(c.req.param('date'));
   const b = await body(c);
   const after = { people: num(b.people, 'People'), labour_hours: num(b.labour_hours, 'Labour hours'), note: text(b.note, 300) };
+  const seen = typeof b.updated_at === 'string' ? b.updated_at : null;
   const before = await c.env.DB.prepare('SELECT people, labour_hours, note FROM roastery_labour_days WHERE date = ?').bind(d).first();
-  await c.env.DB.prepare(
-    `INSERT INTO roastery_labour_days (date, people, labour_hours, note, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, datetime('now'))
+  const token = saveToken();
+  const res = await c.env.DB.prepare(
+    `INSERT INTO roastery_labour_days (date, people, labour_hours, note, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?)
      ON CONFLICT(date) DO UPDATE SET people = excluded.people, labour_hours = excluded.labour_hours, note = excluded.note,
-       updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+       updated_by = excluded.updated_by, updated_at = excluded.updated_at
+     WHERE roastery_labour_days.updated_at IS ?`,
   )
-    .bind(d, after.people, after.labour_hours, after.note, c.get('user').id)
+    .bind(d, after.people, after.labour_hours, after.note, c.get('user').id, token, seen)
     .run();
+  if (!res.meta.changes) return fail(409, 'Someone else saved the labour for this day after you opened it. Reload the page to see their changes.');
   await log(c, 'update', 'roasting labour', null, { date: d, before, after });
-  return c.json({ ok: true });
+  return c.json({ ok: true, updated_at: token });
 });
 
 export default r;

@@ -12,44 +12,62 @@ import type { RoastMachine } from './types';
 
 const view = ref<'day' | 'summary'>('day');
 const day = ref(todayLocal());
-const dayKey = ref(0); // remounts the day view after machines change
+const summaryKey = ref(0); // the KPI view reloads after machines change
+const dayView = ref<InstanceType<typeof BatchDay> | null>(null);
+const pageError = ref<string | null>(null);
 function openDay(d: string) {
   day.value = d;
   view.value = 'day';
 }
 
 // ---------- machines ----------
-interface MachineForm { id: number; name: string; batch_capacity_kg: string; batches_per_hour: string; note: string; active: boolean }
+interface MachineForm { id: number; name: string; batch_capacity_kg: string | number; batches_per_hour: string | number; note: string; active: boolean }
 const machines = ref<MachineForm[] | null>(null);
 const original = ref('');
 const machineError = ref<string | null>(null);
 const busy = ref(false);
 const s = (v: number | null) => (v == null ? '' : String(v));
-const n = (v: string) => (v === '' ? null : Number(v));
+const n = (v: string | number) => (v === '' || v == null ? null : Number(v));
+// Number boxes hand back numbers once typed in; compare 8 and "8" as the same.
+const norm = (v: unknown) => JSON.stringify(v, (_k, x) => (typeof x === 'number' ? String(x) : x));
 async function openMachines() {
   machineError.value = null;
-  const { machines: list } = await api<{ machines: RoastMachine[] }>(`/roastery/batches?from=${day.value}&to=${day.value}`);
+  pageError.value = null;
+  let list: RoastMachine[];
+  try {
+    list = (await api<{ machines: RoastMachine[] }>(`/roastery/batches?from=${day.value}&to=${day.value}`)).machines;
+  } catch (e) {
+    pageError.value = (e as Error).message;
+    return;
+  }
   machines.value = list.map((m) => ({ id: m.id, name: m.name, batch_capacity_kg: s(m.batch_capacity_kg), batches_per_hour: s(m.batches_per_hour), note: m.note, active: !!m.active }));
   original.value = JSON.stringify(machines.value);
 }
 async function saveMachines() {
   busy.value = true;
   machineError.value = null;
+  let wrote = false;
   try {
-    const before = new Map((JSON.parse(original.value) as MachineForm[]).map((m) => [m.id, JSON.stringify(m)]));
+    const before = new Map((JSON.parse(original.value) as MachineForm[]).map((m) => [m.id, norm(m)]));
     for (const m of machines.value!) {
-      if (before.get(m.id) === JSON.stringify(m)) continue;
+      if (before.get(m.id) === norm(m)) continue;
       if (!m.id && !m.name.trim()) continue;
       const body = { name: m.name, batch_capacity_kg: n(m.batch_capacity_kg), batches_per_hour: n(m.batches_per_hour), note: m.note, active: m.active };
       if (m.id) await api(`/roastery/machines/${m.id}`, { method: 'PATCH', body });
       else m.id = (await api<{ machine: { id: number } }>('/roastery/machines', { body })).machine.id;
+      wrote = true;
+      original.value = JSON.stringify(machines.value);
     }
     machines.value = null;
-    dayKey.value++;
   } catch (e) {
     machineError.value = (e as Error).message;
   } finally {
     busy.value = false;
+    // Even after a partial failure, the screens pick up what was saved; the day keeps what the user typed.
+    if (wrote) {
+      summaryKey.value++;
+      dayView.value?.refresh();
+    }
   }
 }
 </script>
@@ -63,8 +81,10 @@ async function saveMachines() {
     <button class="btn btn-quiet btn-sm" @click="openMachines"><Settings2 :size="16" :stroke-width="1.5" />Machines</button>
   </div>
 
-  <BatchDay v-if="view === 'day'" :key="dayKey" v-model:date="day" />
-  <BatchSummary v-else :key="dayKey" @open-day="openDay" />
+  <ErrorBox :error="pageError" />
+  <!-- The day view stays mounted while the KPIs show, so unsaved entries are kept -->
+  <BatchDay v-show="view === 'day'" ref="dayView" v-model:date="day" />
+  <BatchSummary v-if="view === 'summary'" :key="summaryKey" @open-day="openDay" />
 
   <Modal v-if="machines" title="Machines" wide @close="machines = null">
     <form @submit.prevent="saveMachines">
