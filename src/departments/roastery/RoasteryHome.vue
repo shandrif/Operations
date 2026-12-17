@@ -11,9 +11,10 @@ import Batches from './Batches.vue';
 import MaturedStock from './MaturedStock.vue';
 import Packaging from './Packaging.vue';
 import PackMaterials from './PackMaterials.vue';
+import Samples from './Samples.vue';
 
 const props = defineProps<{ section: string }>();
-const views: Record<string, unknown> = { '': Dashboard, production: ProductionView, batches: Batches, stock: StockView, maturing: MaturedStock, packaging: Packaging, 'pack-stock': PackMaterials, orders: Orders, weekly: Weekly, updates: FactoryUpdates, products: Products };
+const views: Record<string, unknown> = { '': Dashboard, production: ProductionView, batches: Batches, stock: StockView, maturing: MaturedStock, packaging: Packaging, 'pack-stock': PackMaterials, orders: Orders, samples: Samples, weekly: Weekly, updates: FactoryUpdates, products: Products };
 const view = computed(() => views[props.section] ?? Dashboard);
 </script>
 

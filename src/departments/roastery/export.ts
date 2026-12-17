@@ -8,7 +8,7 @@ import { defaultTitle, updateRows, type FactoryUpdate } from '../../../worker/fa
 import { summarise } from '../../../worker/batches-calc';
 import { maturingLots, maturingStock, producedAfter } from '../../../worker/maturing';
 import { restDays } from '../../../worker/packaging';
-import { STATUS_LABEL, daysOnHand, latestLevels, tons, utilisation, type DayInfo, type Entry, type Order, type Product, type Production, type Stock, type Week, type WeekReport, type BatchData, type Maturing, type PackingData, type PackMaterialsData } from './types';
+import { STATUS_LABEL, daysOnHand, latestLevels, tons, utilisation, type DayInfo, type Entry, type Order, type Product, type Production, type Stock, type Week, type WeekReport, type BatchData, type Maturing, type PackingData, type PackMaterialsData, type GreenSample, RESULT_LABEL } from './types';
 
 interface GridRow { code: string; old: string; name: string; unit: string; total: number; days: Record<string, number> }
 
@@ -209,6 +209,28 @@ async function packSheets(from: string, to: string): Promise<ExportSheet[]> {
   ];
 }
 
+/** Green bean samples received within [from, to]. */
+async function samplesSheet(from: string, to: string): Promise<ExportSheet> {
+  const { samples } = await api<{ samples: GreenSample[] }>('/roastery/samples');
+  const rows = samples.filter((s) => s.received_date && s.received_date >= from && s.received_date <= to).reverse();
+  return {
+    name: 'Green bean samples',
+    rows,
+    columns: [
+      { header: 'Received', value: (s) => new Date(`${s.received_date}T00:00:00`), format: 'dd-mmm-yyyy', width: 13 },
+      { header: 'Origin', value: (s) => s.origin, width: 32 },
+      { header: 'Supplier', value: (s) => s.supplier, width: 20 },
+      { header: 'Lot', value: (s) => s.lot, width: 16 },
+      { header: 'Process', value: (s) => s.process, width: 18 },
+      { header: 'Grade', value: (s) => s.grade, width: 8 },
+      { header: 'Bean status', value: (s) => s.bean_status, width: 12 },
+      { header: 'Cupping score', value: (s) => s.cupping_score, format: '0.00', width: 13 },
+      { header: 'Result', value: (s: GreenSample) => RESULT_LABEL[s.result], width: 13 },
+      { header: 'Note', value: (s) => s.note, width: 36 },
+    ],
+  };
+}
+
 export async function roasterySheets(month: string): Promise<ExportSheet[]> {
   const [{ products }, prod, stock, { orders }, { weeks }, mat] = await Promise.all([
     api<{ products: Product[] }>('/roastery/products'),
@@ -285,6 +307,7 @@ export async function roasterySheets(month: string): Promise<ExportSheet[]> {
       ],
     },
     { name: 'Green bean orders', rows: orders, columns: ORDER_COLUMNS },
+    await samplesSheet(`${month}-01`, addDays(`${shiftMonth(month, 1)}-01`, -1)),
     ...(await batchSheets(`${month}-01`, addDays(`${shiftMonth(month, 1)}-01`, -1))),
     ...(await packSheets(`${month}-01`, addDays(`${shiftMonth(month, 1)}-01`, -1))),
     await updatesSheet(`${month}-01`, addDays(`${shiftMonth(month, 1)}-01`, -1)),
@@ -417,6 +440,7 @@ export async function roasteryWeekSheets(sunday: string): Promise<ExportSheet[]>
       ],
     },
     { name: 'Orders due', rows: r.orders, columns: ORDER_COLUMNS },
+    await samplesSheet(sunday, saturday),
     ...(await batchSheets(sunday, saturday)),
     ...(await packSheets(sunday, saturday)),
     await updatesSheet(sunday, saturday),

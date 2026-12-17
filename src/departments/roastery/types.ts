@@ -108,3 +108,22 @@ export interface PackingData { from: string; to: string; lines: PackingLineRow[]
 export interface PackMaterial { id: number; name: string; unit: string; low_level: number | null; active: number; sort_order: number; note: string }
 export interface PackMove { id: number; material_id: number; date: string; kind: 'received' | 'count'; quantity: number; note: string; created_at: string; created_by_name: string | null }
 export interface PackMaterialsData { materials: PackMaterial[]; moves: PackMove[] }
+
+// ---------- green bean samples ----------
+export interface GreenSample {
+  id: number;
+  origin: string;
+  supplier: string;
+  lot: string;
+  process: string;
+  grade: string;
+  received_date: string | null;
+  bean_status: string;
+  result: 'pending' | 'approved' | 'not_approved';
+  cupping_score: number | null;
+  note: string;
+  created_at: string;
+  updated_at: string;
+  created_by_name: string | null;
+}
+export const RESULT_LABEL: Record<GreenSample['result'], string> = { pending: 'Pending', approved: 'Approved', not_approved: 'Not approved' };

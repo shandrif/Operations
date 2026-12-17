@@ -4,6 +4,7 @@ import { audit, body, fail, requireAuth, str, type AppEnv, type Ctx } from './li
 import { checkLowStock } from './notify';
 import { cleanSections, type Section } from './factory-update';
 import { MATURING_DAYS, toItemUnit } from './maturing';
+import { RESULTS, sampleKey } from './samples';
 
 
 const r = new Hono<AppEnv>();
@@ -837,6 +838,97 @@ r.delete('/pack-moves/:id', async (c) => {
   await c.env.DB.prepare('DELETE FROM roastery_pack_material_moves WHERE id = ?').bind(id).run();
   await log(c, 'delete', 'packaging material entry', id, before);
   return c.json({ ok: true });
+});
+
+// ---------- green bean samples ----------
+// Samples sent by suppliers, each with its cupping score and result. Entered by hand or uploaded from the team's sheet.
+const SAMPLE_COLS = 's.id, s.origin, s.supplier, s.lot, s.process, s.grade, s.received_date, s.bean_status, s.result, s.cupping_score, s.note, s.created_at, s.updated_at';
+const sampleBody = (b: Record<string, unknown>) => {
+  const received = b.received_date === null || b.received_date === undefined || b.received_date === '' ? null : date(b.received_date, 'Received date');
+  if (received && received > saudiToday()) fail(400, 'The received date is in the future.');
+  const result = String(b.result ?? 'pending');
+  if (!(RESULTS as readonly string[]).includes(result)) fail(400, 'Result must be pending, approved or not approved.');
+  const score = num(b.cupping_score, 'Cupping score');
+  if (score !== null && score > 100) fail(400, 'Cupping score must be from 0 to 100.');
+  return {
+    origin: str(b.origin, 'Origin', 120),
+    supplier: text(b.supplier, 80),
+    lot: text(b.lot, 80),
+    process: text(b.process, 80),
+    grade: text(b.grade, 40),
+    received_date: received,
+    bean_status: text(b.bean_status, 40),
+    result,
+    cupping_score: score,
+    note: text(b.note, 500),
+  };
+};
+type Sample = ReturnType<typeof sampleBody>;
+const insertSample = (c: Ctx, s: Sample) =>
+  c.env.DB.prepare(
+    `INSERT INTO roastery_green_samples (origin, supplier, lot, process, grade, received_date, bean_status, result, cupping_score, note, created_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+  ).bind(s.origin, s.supplier, s.lot, s.process, s.grade, s.received_date, s.bean_status, s.result, s.cupping_score, s.note, c.get('user').id);
+
+r.get('/samples', async (c) => {
+  const { results } = await c.env.DB.prepare(
+    `SELECT ${SAMPLE_COLS}, u.name AS created_by_name FROM roastery_green_samples s LEFT JOIN users u ON u.id = s.created_by
+     ORDER BY s.received_date IS NULL, s.received_date DESC, s.id DESC`,
+  ).all();
+  return c.json({ samples: results });
+});
+
+r.post('/samples', async (c) => {
+  const s = sampleBody(await body(c));
+  const row = await insertSample(c, s).first<{ id: number }>();
+  await log(c, 'create', 'green bean sample', row!.id, s);
+  return c.json({ id: row!.id }, 201);
+});
+
+r.patch('/samples/:id', async (c) => {
+  const id = Number(c.req.param('id'));
+  const before = await c.env.DB.prepare(`SELECT ${SAMPLE_COLS} FROM roastery_green_samples s WHERE s.id = ?`).bind(id).first<any>();
+  if (!before) return fail(404, 'Sample not found.');
+  const s = sampleBody({ ...before, ...(await body(c)) });
+  await c.env.DB.prepare(
+    `UPDATE roastery_green_samples SET origin = ?, supplier = ?, lot = ?, process = ?, grade = ?, received_date = ?, bean_status = ?,
+     result = ?, cupping_score = ?, note = ?, updated_at = datetime('now') WHERE id = ?`,
+  )
+    .bind(s.origin, s.supplier, s.lot, s.process, s.grade, s.received_date, s.bean_status, s.result, s.cupping_score, s.note, id)
+    .run();
+  await log(c, 'update', 'green bean sample', id, { before, after: s });
+  return c.json({ ok: true });
+});
+
+r.delete('/samples/:id', async (c) => {
+  const id = Number(c.req.param('id'));
+  const before = await c.env.DB.prepare(`SELECT ${SAMPLE_COLS} FROM roastery_green_samples s WHERE s.id = ?`).bind(id).first();
+  if (!before) return fail(404, 'Sample not found.');
+  await c.env.DB.prepare('DELETE FROM roastery_green_samples WHERE id = ?').bind(id).run();
+  await log(c, 'delete', 'green bean sample', id, before);
+  return c.json({ ok: true });
+});
+
+// Adds the samples read from an uploaded sheet. Samples already in the app (same origin, supplier, lot, process and
+// received date) are skipped, so uploading the same sheet again adds nothing.
+r.post('/samples/import', async (c) => {
+  const b = await body<{ rows?: Record<string, unknown>[]; file?: unknown }>(c);
+  if (!Array.isArray(b.rows) || !b.rows.length) fail(400, 'No samples to import.');
+  if (b.rows!.length > 2000) fail(400, 'At most 2,000 samples at a time.');
+  const rows = b.rows!.map((x, i) => {
+    try {
+      return sampleBody(x);
+    } catch (e) {
+      return fail(400, `Row ${i + 1}: ${(e as Error).message}`);
+    }
+  });
+  const existing = new Set(
+    (await c.env.DB.prepare('SELECT origin, supplier, lot, process, received_date FROM roastery_green_samples').all<any>()).results.map(sampleKey),
+  );
+  const fresh = rows.filter((s) => !existing.has(sampleKey(s)));
+  if (fresh.length) await c.env.DB.batch(fresh.map((s) => insertSample(c, s)));
+  await log(c, 'import', 'green bean samples', null, { file: text(b.file, 200), added: fresh.length, skipped: rows.length - fresh.length, samples: fresh });
+  return c.json({ added: fresh.length, skipped: rows.length - fresh.length });
 });
 
 export default r;
