@@ -817,7 +817,7 @@ r.patch('/pack-materials/:id', async (c) => {
 });
 
 // Sets one version of a product's recipe: how much of each material one unit uses, from a date on.
-// Saving the same date again replaces that version; saving it empty removes it.
+// Saving the same date again replaces that version. Saving it empty means the product uses no packaging from then.
 r.put('/pack-recipe/:product', async (c) => {
   const productId = Number(c.req.param('product'));
   const product = await c.env.DB.prepare('SELECT id, name FROM roastery_products WHERE id = ?').bind(productId).first<{ id: number; name: string }>();
@@ -832,6 +832,11 @@ r.put('/pack-recipe/:product', async (c) => {
     if (!materialIds.has(id)) fail(400, 'Unknown packaging material.');
     const per = num(x.per_unit, 'Amount per unit');
     if (per) items.set(id, per);
+  }
+  // Nothing typed, while the product has other versions: it uses no packaging from this date (kept as zero amounts).
+  if (!items.size) {
+    const others = await c.env.DB.prepare('SELECT DISTINCT material_id FROM roastery_pack_recipe WHERE product_id = ? AND from_date <> ?').bind(productId, from).all<{ material_id: number }>();
+    for (const o of others.results) items.set(o.material_id, 0);
   }
   const before = await c.env.DB.prepare('SELECT material_id, per_unit FROM roastery_pack_recipe WHERE product_id = ? AND from_date = ?').bind(productId, from).all();
   await c.env.DB.batch([

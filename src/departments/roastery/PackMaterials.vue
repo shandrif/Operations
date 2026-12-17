@@ -40,8 +40,12 @@ const hiddenCount = computed(() => (data.value?.materials ?? []).filter((m) => !
 
 // ---------- what each product uses ----------
 const materialName = (id: number) => data.value?.materials.find((m) => m.id === id)?.name ?? '';
-const usesText = (productId: number) =>
-  (recipeOn(data.value?.recipe ?? [], productId, todayLocal())?.rows ?? []).map((r) => `${amountText(r.per_unit)} ${materialName(r.material_id)}`).join(', ');
+const usesText = (productId: number) => {
+  const v = recipeOn(data.value?.recipe ?? [], productId, todayLocal());
+  if (!v) return '';
+  const used = v.rows.filter((r) => r.per_unit > 0);
+  return used.length ? used.map((r) => `${shown(r.per_unit)} ${materialName(r.material_id)}`).join(', ') : `No packaging from ${fmtDate(v.from_date)}`;
+};
 const hasRecipe = (productId: number) => (data.value?.recipe ?? []).some((r) => r.product_id === productId);
 const unsetPacked = computed(() => new Set(data.value?.unset_packed ?? []));
 // Products that need attention first: packed but nothing set.
@@ -54,12 +58,18 @@ const productRows = computed(() =>
 );
 const setCount = computed(() => productRows.value.filter((p) => hasRecipe(p.id)).length);
 
-// "1/24" reads better than 0.04167 for a carton of 24.
+// "1/24" reads better than 0.04167 for a carton of 24. Anything else is shown exactly as stored,
+// so opening and saving a product never changes an amount nobody touched.
 function amountText(v: number) {
-  if (v >= 1 || !v) return fmt(v, v % 1 ? 3 : 0);
-  const n = 1 / v;
-  return Math.abs(n - Math.round(n)) < 1e-6 ? `1/${Math.round(n)}` : fmt(v, 4);
+  const plain = String(v);
+  if (plain.length <= 6) return plain; // 1, 2, 0.5, 0.25
+  for (let d = 2; d <= 100; d++) {
+    const n = v * d;
+    if (Math.abs(n - Math.round(n)) < 1e-9) return `${Math.round(n)}/${d}`; // 1/24, 2/3, 25/24
+  }
+  return plain;
 }
+const shown = (v: number) => (amountText(v).includes('/') ? amountText(v) : fmt(v, v % 1 ? 3 : 0));
 function parseAmount(s: string): number | null {
   const t = s.trim();
   if (!t) return null;
@@ -136,9 +146,17 @@ const saveCountAll = () =>
     const filled = activeMaterials.value.filter((m) => c.values[m.id] !== '' && c.values[m.id] != null);
     if (!filled.length) throw new Error('Type at least one count.');
     // One at a time; a count already saved drops out of the form, so a retry after an error does not save it twice.
-    for (const m of filled) {
-      await api(`/roastery/pack-materials/${m.id}/moves`, { body: { kind: 'count', date: c.date, quantity: Number(c.values[m.id]), note: '' } });
-      delete c.values[m.id];
+    const saved: string[] = [];
+    try {
+      for (const m of filled) {
+        await api(`/roastery/pack-materials/${m.id}/moves`, { body: { kind: 'count', date: c.date, quantity: Number(c.values[m.id]), note: '' } });
+        delete c.values[m.id];
+        saved.push(m.name);
+      }
+    } catch (e) {
+      if (!saved.length) throw e;
+      await reload(); // show the counts that did save
+      throw new Error(`Saved ${saved.join(', ')}. The rest did not save: ${(e as Error).message} Press Save counts again for the boxes still filled in.`);
     }
   }, () => (countAll.value = null));
 
@@ -162,7 +180,7 @@ const normValues = (v: Record<number, string>) => JSON.stringify(Object.entries(
 // The amounts shown are what the product used on the chosen date; saving makes them what it uses from that date on.
 function valuesOn(productId: number, on: string) {
   const values: Record<number, string> = {};
-  for (const r of recipeOn(data.value?.recipe ?? [], productId, on)?.rows ?? []) values[r.material_id] = amountText(r.per_unit);
+  for (const r of recipeOn(data.value?.recipe ?? [], productId, on)?.rows ?? []) if (r.per_unit > 0) values[r.material_id] = amountText(r.per_unit);
   return values;
 }
 function openRecipe(p: Product) {
@@ -180,6 +198,11 @@ function changeFrom(v: string) {
   r.values = valuesOn(r.product.id, v);
   r.loaded = normValues(r.values);
 }
+const laterVersion = computed(() => {
+  const r = recipe.value;
+  if (!r) return null;
+  return [...new Set((data.value?.recipe ?? []).filter((x) => x.product_id === r.product.id && x.from_date > r.from).map((x) => x.from_date))].sort()[0] ?? null;
+});
 const recipeMaterials = computed(() => (data.value?.materials ?? []).filter((m) => m.active || recipe.value?.values[m.id]));
 const saveRecipe = () =>
   run(async () => {
@@ -351,7 +374,7 @@ const unitWord = (p: Product) => (p.unit === 'pcs' ? 'piece' : p.unit === 'L' ? 
     <!-- One product -->
     <form v-else @submit.prevent="saveRecipe">
       <ErrorBox :error="formError" />
-      <p class="mb-4 text-[13px] text-ink-2">What one {{ unitWord(recipe.product) }} uses. Leave empty what it does not use. For a carton that holds 24, type 1/24.</p>
+      <p class="mb-4 text-[13px] text-ink-2">What one {{ unitWord(recipe.product) }} uses. Leave empty what it does not use. For a carton that holds 24, type 1/24.<template v-if="!recipe.isNew"> Leave every box empty if it no longer uses any packaging.</template></p>
       <div class="divide-y divide-line rounded-lg border border-line">
         <div v-for="m in recipeMaterials" :key="m.id" class="flex items-center gap-3 px-3 py-2">
           <label :for="`r${m.id}`" class="min-w-0 flex-1 truncate text-sm">{{ m.name }}</label>
@@ -363,7 +386,7 @@ const unitWord = (p: Product) => (p.unit === 'pcs' ? 'piece' : p.unit === 'L' ? 
       <div v-if="!recipe.isNew" class="field mt-4">
         <label class="label" for="rf">Use from</label>
         <input id="rf" :value="recipe.from" class="input w-44" type="date" required @change="changeFrom(($event.target as HTMLInputElement).value)" />
-        <span class="hint">Packing before this date keeps the old amounts</span>
+        <span class="hint">Packing before this date keeps the old amounts.<template v-if="laterVersion"> From {{ fmtDate(laterVersion) }} the change made then still applies.</template></span>
       </div>
       <div class="mt-5 flex justify-end gap-2">
         <button type="button" class="btn btn-quiet" @click="recipe = null"><ArrowLeft :size="16" :stroke-width="1.5" />All products</button>
