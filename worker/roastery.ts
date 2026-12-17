@@ -42,14 +42,16 @@ const log = (c: Ctx, action: string, entity: string, id: number | null, details?
 // ---------- products ----------
 
 // A product can be linked to the roasted stock item it fills, for the 14-day maturing count.
-async function stockLink(c: Ctx, v: unknown, unit: string, kgPerUnit: number | null) {
+async function stockLink(c: Ctx, v: unknown, unit: string, kgPerUnit: number | null, current: number | null = null) {
   if (v === null || v === undefined || v === '') return null;
   const it = await c.env.DB.prepare(
-    `SELECT i.id, i.name, g.unit FROM roastery_stock_items i JOIN roastery_stock_groups g ON g.id = i.group_id WHERE i.id = ? AND g.kind = 'roasted'`,
+    `SELECT i.id, i.name, i.active, g.unit FROM roastery_stock_items i JOIN roastery_stock_groups g ON g.id = i.group_id WHERE i.id = ? AND g.kind = 'roasted'`,
   )
     .bind(Number(v))
-    .first<{ id: number; name: string; unit: string }>();
+    .first<{ id: number; name: string; active: number; unit: string }>();
   if (!it) fail(400, 'Choose a roasted stock item.');
+  // A removed item can stay linked (so the product can still be edited), but cannot be newly chosen.
+  if (!it!.active && it!.id !== current) fail(400, `${it!.name} has been removed from stock. Choose another item.`);
   if (toItemUnit(1, { unit, kg_per_unit: kgPerUnit }, it!.unit) == null)
     fail(400, `${it!.name} is counted in ${it!.unit}, and this product's quantity cannot be turned into ${it!.unit}.`);
   return it!.id;
@@ -93,7 +95,7 @@ r.patch('/products/:id', async (c) => {
   if (!UNITS.includes(unit)) fail(400, 'Unit must be kg, pcs or L.');
   const kg = unit === 'kg' ? 1 : b.kg_per_unit !== undefined ? num(b.kg_per_unit, 'Weight per unit') : cur.kg_per_unit;
   const active = b.active !== undefined ? (b.active ? 1 : 0) : cur.active;
-  const stockItem = await stockLink(c, b.stock_item_id !== undefined ? b.stock_item_id : cur.stock_item_id, unit, kg);
+  const stockItem = await stockLink(c, b.stock_item_id !== undefined ? b.stock_item_id : cur.stock_item_id, unit, kg, cur.stock_item_id);
   const p = await c.env.DB.prepare(
     'UPDATE roastery_products SET name = ?, unit = ?, kg_per_unit = ?, active = ?, stock_item_id = ? WHERE id = ? RETURNING *',
   )
@@ -179,18 +181,23 @@ r.get('/stock', async (c) => {
 // Roasting still maturing: the last 14 days of production for products linked to a roasted stock item.
 r.get('/maturing', async (c) => {
   const today = date(c.req.query('today') ?? new Date().toISOString().slice(0, 10), 'Today');
-  const from = addDays(today, -(MATURING_DAYS - 1));
+  // Production is needed back to the oldest last count of a linked item (it is added to that count), and at least
+  // the last 14 days. A count older than a year is not followed further back.
+  const LINKED = `SELECT pr.id FROM roastery_products pr JOIN roastery_stock_items i ON i.id = pr.stock_item_id WHERE i.active = 1`;
+  const oldest = await c.env.DB.prepare(
+    `SELECT MIN(last) AS d FROM (SELECT MAX(l.date) AS last FROM roastery_stock_levels l
+       WHERE l.item_id IN (SELECT stock_item_id FROM roastery_products WHERE id IN (${LINKED})) GROUP BY l.item_id)`,
+  ).first<{ d: string | null }>();
+  const window = addDays(today, -(MATURING_DAYS - 1));
+  const from = [oldest?.d ?? window, window, addDays(today, -366)].sort()[1];
   const [products, production, unlinked] = await c.env.DB.batch([
-    c.env.DB.prepare('SELECT id, name, unit, kg_per_unit, stock_item_id FROM roastery_products WHERE stock_item_id IS NOT NULL'),
-    c.env.DB.prepare(
-      `SELECT p.date, p.product_id, p.quantity FROM roastery_production p JOIN roastery_products pr ON pr.id = p.product_id
-       WHERE pr.stock_item_id IS NOT NULL AND p.date BETWEEN ? AND ? ORDER BY p.date`,
-    ).bind(from, today),
-    // Products roasted in the window but not linked to a stock item: their roasting is missing from the count.
+    c.env.DB.prepare(`SELECT id, name, unit, kg_per_unit, stock_item_id FROM roastery_products WHERE id IN (${LINKED})`),
+    c.env.DB.prepare(`SELECT date, product_id, quantity FROM roastery_production WHERE product_id IN (${LINKED}) AND date BETWEEN ? AND ? ORDER BY date`).bind(from, today),
+    // Products roasted in the last 14 days but not linked to a stock item in use: their roasting is missing.
     c.env.DB.prepare(
       `SELECT DISTINCT pr.name FROM roastery_production p JOIN roastery_products pr ON pr.id = p.product_id
-       WHERE pr.stock_item_id IS NULL AND pr.unit <> 'L' AND p.quantity > 0 AND p.date BETWEEN ? AND ? ORDER BY pr.name`,
-    ).bind(from, today),
+       WHERE pr.id NOT IN (${LINKED}) AND pr.unit <> 'L' AND p.quantity > 0 AND p.date BETWEEN ? AND ? ORDER BY pr.name`,
+    ).bind(window, today),
   ]);
   return c.json({ today, days: MATURING_DAYS, products: products.results, production: production.results, unlinked: unlinked.results.map((x: any) => x.name) });
 });

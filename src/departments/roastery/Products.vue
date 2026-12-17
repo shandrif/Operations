@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { Plus } from 'lucide-vue-next';
 import { api } from '@/api';
 import { useLoad } from '@/load';
@@ -47,6 +47,11 @@ const linkable = computed(() => {
   if (!f) return [];
   const kg = f.unit === 'kg' ? 1 : f.kg_per_unit === '' ? null : Number(f.kg_per_unit);
   return roastedItems.value.filter((i) => (i.active || i.id === f.stock_item_id) && toItemUnit(1, { unit: f.unit, kg_per_unit: kg }, i.unit) != null);
+});
+// A link that no longer fits the unit or weight is dropped, so the select shows it and the save does not fail.
+watch(linkable, (opts) => {
+  const f = form.value;
+  if (stock.data.value && f && f.stock_item_id != null && !opts.some((i) => i.id === f.stock_item_id)) f.stock_item_id = null;
 });
 const weight = (p: Product) => (p.unit === 'kg' ? '1 kg' : p.kg_per_unit ? `${p.kg_per_unit * 1000} g` : 'Not counted in tons');
 </script>

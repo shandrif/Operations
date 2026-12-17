@@ -8,7 +8,7 @@ import Gauge from '@/components/Gauge.vue';
 import ErrorBox from '@/components/ErrorBox.vue';
 import Modal from '@/components/Modal.vue';
 import { LOW_DAYS, daysOnHand, latestLevels, shortName, type Maturing, type Stock, type StockGroup, type StockItem } from './types';
-import { MATURING_DAYS, maturingLots, maturingStock } from '../../../worker/maturing';
+import { MATURING_DAYS, maturingLots, maturingStock, producedAfter } from '../../../worker/maturing';
 
 const { data, error, reload } = useLoad(() => api<Stock>('/roastery/stock'));
 const latest = computed(() => latestLevels(data.value?.levels ?? []));
@@ -24,7 +24,12 @@ const lots = computed(() => {
   if (!m || !data.value) return [];
   return maturingLots(m.products, m.production, roastedUnits.value, m.today);
 });
-const split = (itemId: number) => maturingStock(lots.value.filter((l) => l.item_id === itemId), latest.value.get(itemId)?.now);
+const split = (itemId: number) => {
+  const count = latest.value.get(itemId)?.now;
+  const m = mat.data.value;
+  const since = count && m ? producedAfter(m.products, m.production, roastedUnits.value, itemId, count.date) : 0;
+  return maturingStock(lots.value.filter((l) => l.item_id === itemId), count, since);
+};
 const itemById = computed(() => new Map((data.value?.items ?? []).map((i) => [i.id, i])));
 const productsFor = (itemId: number) => (mat.data.value?.products ?? []).filter((p) => p.stock_item_id === itemId).map((p) => shortName(p.name));
 const daysText = (n: number) => (n === 1 ? '1 day' : `${n} days`);
@@ -167,6 +172,7 @@ const groupName = (id: number) => data.value?.groups.find((g) => g.id === id)?.n
         <div class="flex flex-wrap items-baseline justify-between gap-2 border-b border-line px-5 py-4">
           <h3 class="font-semibold">Unmatured roasted coffee</h3>
           <p class="text-[13px] text-ink-3">Roasted coffee rests {{ MATURING_DAYS }} days before it goes to the stores. Taken from Production.</p>
+          <p class="basis-full text-[13px] text-ink-3">Matured is the last count plus roasting since, minus what is unmatured. Shipments to the stores since the count are not taken off.</p>
         </div>
         <div v-if="lots.length" class="overflow-x-auto">
           <table class="table min-w-[640px]">

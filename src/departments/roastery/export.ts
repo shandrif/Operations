@@ -6,7 +6,7 @@ import { addDays, fmtDay, fmtMonth, shiftMonth, todayLocal, weekLabel, weekday }
 import { activitySheet } from '@/activity';
 import { defaultTitle, updateRows, type FactoryUpdate } from '../../../worker/factory-update';
 import { summarise } from '../../../worker/batches-calc';
-import { maturingLots, maturingStock } from '../../../worker/maturing';
+import { maturingLots, maturingStock, producedAfter } from '../../../worker/maturing';
 import { STATUS_LABEL, daysOnHand, latestLevels, tons, utilisation, type DayInfo, type Entry, type Order, type Product, type Production, type Stock, type Week, type WeekReport, type BatchData, type Maturing } from './types';
 
 interface GridRow { code: string; old: string; name: string; unit: string; total: number; days: Record<string, number> }
@@ -192,7 +192,7 @@ export async function roasterySheets(month: string): Promise<ExportSheet[]> {
     for (const i of items) {
       const l = latest.get(i.id)?.now;
       sum += l?.quantity ?? 0;
-      const m = g.kind === 'roasted' ? maturingStock(lots.filter((x) => x.item_id === i.id), l) : null;
+      const m = g.kind === 'roasted' ? maturingStock(lots.filter((x) => x.item_id === i.id), l, l ? producedAfter(mat.products, mat.production, roastedUnit, i.id, l.date) : 0) : null;
       sumUnmatured += m?.unmatured ?? 0;
       stockRows.push({
         kind: g.kind === 'green' ? 'Green' : 'Roasted', group: g.name, item: i.name, qty: l?.quantity ?? null, unit: g.unit,

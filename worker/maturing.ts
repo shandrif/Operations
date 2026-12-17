@@ -37,12 +37,25 @@ export function maturingLots(products: MaturingProduct[], production: Production
   return [...lots.values()].sort((a, b) => a.date.localeCompare(b.date) || a.item_id - b.item_id);
 }
 
+/** What was roasted for one stock item after a date (not on it), in the item's unit. */
+export function producedAfter(products: MaturingProduct[], production: ProductionRow[], itemUnits: Map<number, string>, itemId: number, after: string) {
+  const unit = itemUnits.get(itemId);
+  const byId = new Map(products.map((p) => [p.id, p]));
+  let sum = 0;
+  for (const r of production) {
+    const p = byId.get(r.product_id);
+    if (!p || p.stock_item_id !== itemId || unit === undefined || r.date <= after) continue;
+    sum += toItemUnit(r.quantity, p, unit) ?? 0;
+  }
+  return sum;
+}
+
 /**
- * One stock item's split. Unmatured is everything still maturing. The last count is taken to include the roasting
- * done up to its date, so matured = count minus the part of it that is still maturing today.
+ * One stock item's split. The last count is taken to include everything roasted up to its date; roasting after it is
+ * added. Unmatured is everything still within its 14 days; matured is the rest. Shipments to the stores since the
+ * count are not known here, so they are not taken off.
  */
-export function maturingStock(lots: Lot[], count: { date: string; quantity: number } | undefined) {
+export function maturingStock(lots: Lot[], count: { date: string; quantity: number } | undefined, roastedSinceCount: number) {
   const unmatured = lots.reduce((s, l) => s + l.quantity, 0);
-  const inCount = count ? lots.filter((l) => l.date <= count.date).reduce((s, l) => s + l.quantity, 0) : 0;
-  return { unmatured, matured: count ? count.quantity - inCount : null, next: lots[0] ?? null };
+  return { unmatured, matured: count ? count.quantity + roastedSinceCount - unmatured : null, next: lots[0] ?? null };
 }
