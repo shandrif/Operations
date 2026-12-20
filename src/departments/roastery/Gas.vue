@@ -81,27 +81,27 @@ const typedLow = (t: GasTank, v: string | number) => String(v) !== '' && isLow(N
 // ---------- tanks ----------
 interface TankForm { id: number; name: string; low_pct: string | number; active: boolean }
 const tankForms = ref<TankForm[] | null>(null);
-let tankOriginal = '';
+// What each tank looked like when loaded or last saved, so Save sends only rows that changed since.
+let tankSaved = new Map<number, string>();
 const tankError = ref<string | null>(null);
 const tankBusy = ref(false);
 function openTanks() {
   tankError.value = null;
   tankForms.value = tanks.value.map((t) => ({ id: t.id, name: t.name, low_pct: t.low_pct == null ? '' : String(t.low_pct), active: !!t.active }));
-  tankOriginal = JSON.stringify(tankForms.value);
+  tankSaved = new Map(tankForms.value.map((t) => [t.id, norm(t)]));
 }
 // Number boxes hand back numbers once typed in; compare 8 and "8" as the same.
 const norm = (v: unknown) => JSON.stringify(v, (_k, x) => (typeof x === 'number' ? String(x) : x));
 async function saveTanks() {
-  const before = new Map((JSON.parse(tankOriginal) as TankForm[]).map((t) => [t.id, norm(t)]));
   let wrote = false;
   const ok = await run(tankError, tankBusy, async () => {
     for (const t of tankForms.value!) {
-      if (before.get(t.id) === norm(t) || (!t.id && !t.name.trim())) continue;
+      if (t.id ? tankSaved.get(t.id) === norm(t) : !t.name.trim()) continue;
       const body = { name: t.name, low_pct: t.low_pct === '' ? null : Number(t.low_pct), active: t.active };
       if (t.id) await api(`/roastery/gas-tanks/${t.id}`, { method: 'PATCH', body });
       else t.id = (await api<{ tank: { id: number } }>('/roastery/gas-tanks', { body })).tank.id;
       wrote = true;
-      tankOriginal = JSON.stringify(tankForms.value); // a later failure does not resend what was saved
+      tankSaved.set(t.id, norm(t)); // only this row: a later failure leaves the rest to be sent again
     }
   });
   if (ok) tankForms.value = null;

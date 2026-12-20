@@ -1238,12 +1238,13 @@ r.delete('/gas/:id', async (c) => {
 });
 
 r.post('/gas-tanks', async (c) => {
-  const t = tankBody(await body(c));
+  const b = await body(c);
+  const t = { ...tankBody(b), active: b.active === false ? 0 : 1 };
   try {
     const row = await c.env.DB.prepare(
-      `INSERT INTO roastery_gas_tanks (name, low_pct, sort_order) VALUES (?, ?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM roastery_gas_tanks)) RETURNING ${TANK_COLS}`,
+      `INSERT INTO roastery_gas_tanks (name, low_pct, active, sort_order) VALUES (?, ?, ?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM roastery_gas_tanks)) RETURNING ${TANK_COLS}`,
     )
-      .bind(t.name, t.low_pct)
+      .bind(t.name, t.low_pct, t.active)
       .first<{ id: number }>();
     await log(c, 'create', 'gas tank', row!.id, t);
     return c.json({ tank: row }, 201);
