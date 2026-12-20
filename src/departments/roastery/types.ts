@@ -161,4 +161,6 @@ export interface B2BData {
 
 export interface OvertimeLine { id: number; name: string; employee_id: string; date: string; hours: number; reason: string; created_by_name: string | null }
 export interface OvertimeData { month: string; lines: OvertimeLine[]; people: { name: string; employee_id: string }[] }
-export interface GasReadingRow { id: number; date: string; amount: number; unit: string; note: string; created_by_name: string | null }
+export interface GasTank { id: number; name: string; low_pct: number | null; active: number; sort_order: number }
+export interface GasReadingRow { id: number; tank_id: number; date: string; pct: number; note: string; created_by_name: string | null }
+export interface GasData { tanks: GasTank[]; readings: GasReadingRow[] }

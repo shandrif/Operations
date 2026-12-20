@@ -6,7 +6,6 @@ import { cleanSections, type Section } from './factory-update';
 import { MATURING_DAYS, toItemUnit } from './maturing';
 import { LIMITS, RESULTS, sheetKey, uploadNew } from './samples';
 import { dateTime } from './maintenance';
-import { GAS_UNITS } from './gas';
 
 
 const r = new Hono<AppEnv>();
@@ -1164,43 +1163,68 @@ r.delete('/overtime/:id', async (c) => {
 });
 
 // ---------- gas ----------
-// Readings of how much gas the roastery has left.
-const GAS_COLS = 'g.id, g.date, g.amount, g.unit, g.note, g.created_at, g.updated_at';
-const gasBody = (b: Record<string, unknown>) => {
-  const d = date(b.date);
+// Each tank's gas in % full, read now and then, and the low level below which a tank shows as low.
+const TANK_COLS = 'id, name, low_pct, active, sort_order';
+const GAS_COLS = 'g.id, g.tank_id, g.date, g.pct, g.note, g.created_at, g.updated_at';
+const pctOf = (v: unknown, field: string, allowNull = false) => {
+  const n = num(v, field, { allowNull });
+  if (n != null && n > 100) fail(400, `${field} can be at most 100%.`);
+  return n;
+};
+const tankBody = (b: Record<string, unknown>) => ({ name: str(b.name, 'Tank name', 60), low_pct: pctOf(b.low_pct, 'Low level', true) });
+const readingDate = (v: unknown) => {
+  const d = date(v);
   if (d > saudiToday()) fail(400, 'The date is in the future.');
-  const unit = String(b.unit ?? '');
-  if (!(GAS_UNITS as readonly string[]).includes(unit)) fail(400, 'Unit must be kg, L, % or cylinders.');
-  const amount = num(b.amount, 'Amount', { allowNull: false })!;
-  if (unit === '%' && amount > 100) fail(400, 'A percentage can be at most 100.');
-  return { date: d, amount, unit, note: text(b.note, 300) };
+  return d;
+};
+const tankExists = async (c: any, id: unknown) => {
+  const t = await c.env.DB.prepare('SELECT id, name FROM roastery_gas_tanks WHERE id = ?').bind(Number(id)).first();
+  if (!t) fail(400, 'Choose a tank.');
+  return t as { id: number; name: string };
 };
 
 r.get('/gas', async (c) => {
-  const { results } = await c.env.DB.prepare(
-    `SELECT ${GAS_COLS}, u.name AS created_by_name FROM roastery_gas g LEFT JOIN users u ON u.id = g.created_by ORDER BY g.date DESC, g.id DESC`,
-  ).all();
-  return c.json({ readings: results });
+  const [tanks, readings] = await c.env.DB.batch([
+    c.env.DB.prepare(`SELECT ${TANK_COLS} FROM roastery_gas_tanks ORDER BY sort_order, id`),
+    c.env.DB.prepare(`SELECT ${GAS_COLS}, u.name AS created_by_name FROM roastery_gas g LEFT JOIN users u ON u.id = g.created_by ORDER BY g.date DESC, g.id DESC`),
+  ]);
+  return c.json({ tanks: tanks.results, readings: readings.results });
 });
 
+// One date, a % for each tank read that day.
 r.post('/gas', async (c) => {
-  const g = gasBody(await body(c));
-  const row = await c.env.DB.prepare('INSERT INTO roastery_gas (date, amount, unit, note, created_by) VALUES (?, ?, ?, ?, ?) RETURNING id')
-    .bind(g.date, g.amount, g.unit, g.note, c.get('user').id)
-    .first<{ id: number }>();
-  await log(c, 'create', 'gas reading', row!.id, g);
-  return c.json({ id: row!.id }, 201);
+  const b = await body<{ date?: unknown; note?: unknown; readings?: any[] }>(c);
+  const d = readingDate(b.date);
+  const note = text(b.note, 300);
+  if (!Array.isArray(b.readings) || !b.readings.length) fail(400, 'Enter the gas for at least one tank.');
+  const seen = new Set<number>();
+  const rows: { tank_id: number; tank: string; pct: number }[] = [];
+  for (const x of b.readings!) {
+    const t = await tankExists(c, x?.tank_id);
+    if (seen.has(t.id)) fail(400, `${t.name} is entered twice.`);
+    seen.add(t.id);
+    rows.push({ tank_id: t.id, tank: t.name, pct: pctOf(x?.pct, `Gas in ${t.name}`)! });
+  }
+  const me = c.get('user').id;
+  const res = await c.env.DB.batch(
+    rows.map((x) => c.env.DB.prepare('INSERT INTO roastery_gas (tank_id, date, pct, note, created_by) VALUES (?, ?, ?, ?, ?) RETURNING id').bind(x.tank_id, d, x.pct, note, me)),
+  );
+  const ids = res.map((x) => (x.results[0] as { id: number }).id);
+  for (const [i, x] of rows.entries()) await log(c, 'create', 'gas reading', ids[i], { date: d, tank: x.tank, pct: x.pct, note });
+  return c.json({ ids }, 201);
 });
 
 r.patch('/gas/:id', async (c) => {
   const id = Number(c.req.param('id'));
   const before = await c.env.DB.prepare(`SELECT ${GAS_COLS} FROM roastery_gas g WHERE g.id = ?`).bind(id).first<any>();
   if (!before) return fail(404, 'Reading not found.');
-  const g = gasBody({ ...before, ...(await body(c)) });
-  await c.env.DB.prepare(`UPDATE roastery_gas SET date = ?, amount = ?, unit = ?, note = ?, updated_at = datetime('now') WHERE id = ?`)
-    .bind(g.date, g.amount, g.unit, g.note, id)
+  const b = { ...before, ...(await body(c)) };
+  const t = await tankExists(c, b.tank_id);
+  const g = { tank_id: t.id, date: readingDate(b.date), pct: pctOf(b.pct, `Gas in ${t.name}`)!, note: text(b.note, 300) };
+  await c.env.DB.prepare(`UPDATE roastery_gas SET tank_id = ?, date = ?, pct = ?, note = ?, updated_at = datetime('now') WHERE id = ?`)
+    .bind(g.tank_id, g.date, g.pct, g.note, id)
     .run();
-  await log(c, 'update', 'gas reading', id, { before, after: g });
+  await log(c, 'update', 'gas reading', id, { before, after: { ...g, tank: t.name } });
   return c.json({ ok: true });
 });
 
@@ -1211,6 +1235,40 @@ r.delete('/gas/:id', async (c) => {
   await c.env.DB.prepare('DELETE FROM roastery_gas WHERE id = ?').bind(id).run();
   await log(c, 'delete', 'gas reading', id, before);
   return c.json({ ok: true });
+});
+
+r.post('/gas-tanks', async (c) => {
+  const t = tankBody(await body(c));
+  try {
+    const row = await c.env.DB.prepare(
+      `INSERT INTO roastery_gas_tanks (name, low_pct, sort_order) VALUES (?, ?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM roastery_gas_tanks)) RETURNING ${TANK_COLS}`,
+    )
+      .bind(t.name, t.low_pct)
+      .first<{ id: number }>();
+    await log(c, 'create', 'gas tank', row!.id, t);
+    return c.json({ tank: row }, 201);
+  } catch (e) {
+    if (String(e).includes('UNIQUE')) fail(409, 'A tank with that name already exists.');
+    throw e;
+  }
+});
+
+r.patch('/gas-tanks/:id', async (c) => {
+  const id = Number(c.req.param('id'));
+  const before = await c.env.DB.prepare(`SELECT ${TANK_COLS} FROM roastery_gas_tanks WHERE id = ?`).bind(id).first<any>();
+  if (!before) return fail(404, 'Tank not found.');
+  const b = await body(c);
+  const t = { ...tankBody({ ...before, ...b }), active: (b.active ?? before.active) ? 1 : 0 };
+  try {
+    const row = await c.env.DB.prepare(`UPDATE roastery_gas_tanks SET name = ?, low_pct = ?, active = ? WHERE id = ? RETURNING ${TANK_COLS}`)
+      .bind(t.name, t.low_pct, t.active, id)
+      .first();
+    await log(c, 'update', 'gas tank', id, { before, after: t });
+    return c.json({ tank: row });
+  } catch (e) {
+    if (String(e).includes('UNIQUE')) fail(409, 'A tank with that name already exists.');
+    throw e;
+  }
 });
 
 export default r;

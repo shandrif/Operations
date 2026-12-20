@@ -10,8 +10,8 @@ import { maturingLots, maturingStock, producedAfter } from '../../../worker/matu
 import { restDays } from '../../../worker/packaging';
 import { downtimeHours, jobStatus } from '../../../worker/maintenance';
 import { b2bRows } from '../../../worker/b2b';
-import { gasHistory } from '../../../worker/gas';
-import { STATUS_LABEL, daysOnHand, latestLevels, tons, utilisation, type DayInfo, type Entry, type Order, type Product, type Production, type Stock, type Week, type WeekReport, type BatchData, type Maturing, type PackingData, type PackMaterialsData, type GreenSample, RESULT_LABEL, type MaintenanceData, type MaintJob, type Downtime, type B2BData, type OvertimeData, type GasReadingRow } from './types';
+import { gasHistory, isLow } from '../../../worker/gas';
+import { STATUS_LABEL, daysOnHand, latestLevels, tons, utilisation, type DayInfo, type Entry, type Order, type Product, type Production, type Stock, type Week, type WeekReport, type BatchData, type Maturing, type PackingData, type PackMaterialsData, type GreenSample, RESULT_LABEL, type MaintenanceData, type MaintJob, type Downtime, type B2BData, type OvertimeData, type GasData } from './types';
 
 interface GridRow { code: string; old: string; name: string; unit: string; total: number; days: Record<string, number> }
 
@@ -307,18 +307,22 @@ async function overtimeSheet(from: string, to: string): Promise<ExportSheet> {
   };
 }
 
-/** Gas readings dated within [from, to], with the change since the reading before. */
+/** Gas readings by tank dated within [from, to], with the change since the tank's reading before and whether it was low. */
 async function gasSheet(from: string, to: string): Promise<ExportSheet> {
-  const { readings } = await api<{ readings: GasReadingRow[] }>('/roastery/gas');
+  const { tanks, readings } = await api<GasData>('/roastery/gas');
+  const tank = new Map(tanks.map((t) => [t.id, t]));
   const rows = gasHistory(readings).filter((r) => r.date >= from && r.date <= to).reverse();
+  const pctFmt = (n: number | null) => (n == null || Number.isInteger(n) ? '0' : '0.0#');
   return {
     name: 'Gas',
     rows,
     columns: [
       { header: 'Date', value: (r) => new Date(`${r.date}T00:00:00`), format: 'dd-mmm-yyyy', width: 13 },
-      { header: 'Available', value: (r) => r.amount, format: (r) => (Number.isInteger(r.amount) ? '#,##0' : '#,##0.0##'), width: 12 },
-      { header: 'Unit', value: (r) => r.unit, width: 10 },
-      { header: 'Change', value: (r) => r.change, format: (r) => (r.change == null || Number.isInteger(r.change) ? '+#,##0;-#,##0;0' : '+#,##0.0##;-#,##0.0##;0'), width: 10 },
+      { header: 'Tank', value: (r) => tank.get(r.tank_id)?.name ?? '', width: 16 },
+      { header: 'Gas %', value: (r) => r.pct, format: (r) => pctFmt(r.pct), width: 9 },
+      { header: 'Change %', value: (r) => r.change, format: (r) => (r.change == null || Number.isInteger(r.change) ? '+0;-0;0' : '+0.0#;-0.0#;0'), width: 10 },
+      { header: 'Low level %', value: (r) => tank.get(r.tank_id)?.low_pct ?? null, format: (r) => pctFmt(tank.get(r.tank_id)?.low_pct ?? null), width: 11 },
+      { header: 'Low gas', value: (r) => (isLow(r.pct, tank.get(r.tank_id)?.low_pct) ? 'Yes' : ''), width: 9 },
       { header: 'Note', value: (r) => r.note, width: 36 },
     ],
   };
