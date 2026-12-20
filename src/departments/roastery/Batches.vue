@@ -24,7 +24,8 @@ function openDay(d: string) {
 // ---------- machines ----------
 interface MachineForm { id: number; name: string; batch_capacity_kg: string | number; minutes_per_batch: string | number; staff: string | number; note: string; active: boolean }
 const machines = ref<MachineForm[] | null>(null);
-const original = ref('');
+// What each machine looked like when loaded or last saved, so Save sends only rows that changed since.
+let saved = new Map<number, string>();
 const machineError = ref<string | null>(null);
 const busy = ref(false);
 const s = (v: number | null) => (v == null ? '' : String(v));
@@ -42,22 +43,20 @@ async function openMachines() {
     return;
   }
   machines.value = list.map((m) => ({ id: m.id, name: m.name, batch_capacity_kg: s(m.batch_capacity_kg), minutes_per_batch: s(m.minutes_per_batch), staff: s(m.staff), note: m.note, active: !!m.active }));
-  original.value = JSON.stringify(machines.value);
+  saved = new Map(machines.value.map((m) => [m.id, norm(m)]));
 }
 async function saveMachines() {
   busy.value = true;
   machineError.value = null;
   let wrote = false;
   try {
-    const before = new Map((JSON.parse(original.value) as MachineForm[]).map((m) => [m.id, norm(m)]));
     for (const m of machines.value!) {
-      if (before.get(m.id) === norm(m)) continue;
-      if (!m.id && !m.name.trim()) continue;
+      if (m.id ? saved.get(m.id) === norm(m) : !m.name.trim()) continue;
       const body = { name: m.name, batch_capacity_kg: n(m.batch_capacity_kg), minutes_per_batch: n(m.minutes_per_batch), staff: n(m.staff), note: m.note, active: m.active };
       if (m.id) await api(`/roastery/machines/${m.id}`, { method: 'PATCH', body });
       else m.id = (await api<{ machine: { id: number } }>('/roastery/machines', { body })).machine.id;
       wrote = true;
-      original.value = JSON.stringify(machines.value);
+      saved.set(m.id, norm(m)); // only this row: a later failure leaves the rest to be sent again
     }
     machines.value = null;
   } catch (e) {

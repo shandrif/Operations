@@ -591,13 +591,14 @@ r.get('/batches', async (c) => {
 });
 
 r.post('/machines', async (c) => {
-  const m = machineBody(await body(c));
+  const b = await body(c);
+  const m = { ...machineBody(b), active: b.active === false ? 0 : 1 };
   try {
     const row = await c.env.DB.prepare(
-      `INSERT INTO roastery_machines (name, batch_capacity_kg, minutes_per_batch, staff, note, sort_order)
-       VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM roastery_machines)) RETURNING ${MACHINE_COLS}`,
+      `INSERT INTO roastery_machines (name, batch_capacity_kg, minutes_per_batch, staff, note, active, sort_order)
+       VALUES (?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM roastery_machines)) RETURNING ${MACHINE_COLS}`,
     )
-      .bind(m.name, m.batch_capacity_kg, m.minutes_per_batch, m.staff, m.note)
+      .bind(m.name, m.batch_capacity_kg, m.minutes_per_batch, m.staff, m.note, m.active)
       .first<{ id: number }>();
     await log(c, 'create', 'machine', row!.id, m);
     return c.json({ machine: row }, 201);
