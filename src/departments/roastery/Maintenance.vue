@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Maintenance: planned jobs with when they started and ended, and each time a machine was down.
 import { computed, onBeforeUnmount, ref } from 'vue';
-import { Pencil, Plus } from 'lucide-vue-next';
+import { Pencil, Plus, Settings2 } from 'lucide-vue-next';
 import { api } from '@/api';
 import { useLoad } from '@/load';
 import { fmt, fmtDate, fmtDateTime, saudiNow } from '@/format';
@@ -9,7 +9,7 @@ import { downtimeHours, duration, jobStatus, type JobKind } from '../../../worke
 import ErrorBox from '@/components/ErrorBox.vue';
 import Modal from '@/components/Modal.vue';
 import StatCard from '@/components/StatCard.vue';
-import type { Downtime, MaintenanceData, MaintJob } from './types';
+import type { Downtime, MaintenanceData, MaintJob, RoastMachine } from './types';
 
 // Saudi time, like the API. Kept current, so still-down hours grow and the day rolls over on a page left open.
 const now = ref(saudiNow());
@@ -135,6 +135,45 @@ function removeDown() {
   const f = downForm.value!;
   if (confirm(`Delete this downtime of ${f.machine}?`)) run(() => api(`/roastery/downtime/${f.id}`, { method: 'DELETE' }));
 }
+// ---------- the machine list (the names jobs and downtime pick from) ----------
+interface MachineForm { id: number; name: string; batch_capacity_kg: string | number; note: string; active: boolean }
+const machineList = ref<MachineForm[] | null>(null);
+// What each machine looked like when loaded or last saved, so Save sends only rows that changed since.
+let saved = new Map<number, string>();
+const machineError = ref<string | null>(null);
+const machineBusy = ref(false);
+const s = (v: number | null) => (v == null ? '' : String(v));
+const n = (v: string | number) => (v === '' || v == null ? null : Number(v));
+const norm = (v: unknown) => JSON.stringify(v, (_k, x) => (typeof x === 'number' ? String(x) : x));
+async function openMachines() {
+  machineError.value = null;
+  try {
+    const list = (await api<{ machines: RoastMachine[] }>('/roastery/machines')).machines;
+    machineList.value = list.map((m) => ({ id: m.id, name: m.name, batch_capacity_kg: s(m.batch_capacity_kg), note: m.note, active: !!m.active }));
+    saved = new Map(machineList.value.map((m) => [m.id, norm(m)]));
+  } catch (e) {
+    error.value = (e as Error).message;
+  }
+}
+async function saveMachines() {
+  machineBusy.value = true;
+  machineError.value = null;
+  try {
+    for (const m of machineList.value!) {
+      if (m.id ? saved.get(m.id) === norm(m) : !m.name.trim()) continue;
+      const body = { name: m.name, batch_capacity_kg: n(m.batch_capacity_kg), note: m.note, active: m.active };
+      if (m.id) await api(`/roastery/machines/${m.id}`, { method: 'PATCH', body });
+      else m.id = (await api<{ machine: { id: number } }>('/roastery/machines', { body })).machine.id;
+      saved.set(m.id, norm(m)); // only this row: a later failure leaves the rest to be sent again
+    }
+    machineList.value = null;
+    await reload();
+  } catch (e) {
+    machineError.value = (e as Error).message;
+  } finally {
+    machineBusy.value = false;
+  }
+}
 </script>
 
 <template>
@@ -163,7 +202,10 @@ function removeDown() {
           <button v-for="f in jobFilters" :key="f.key" class="h-8 shrink-0 rounded-lg px-3 text-[13px] transition-colors" :class="jobFilter === f.key ? 'bg-ink text-white' : 'text-ink-2 hover:bg-raised'" @click="jobFilter = f.key">{{ f.label }}</button>
         </div>
       </div>
-      <button class="btn" @click="openJob()"><Plus :size="16" :stroke-width="1.5" />Add job</button>
+      <div class="flex items-center gap-2">
+        <button class="btn btn-quiet" @click="openMachines"><Settings2 :size="16" :stroke-width="1.5" />Machines</button>
+        <button class="btn" @click="openJob()"><Plus :size="16" :stroke-width="1.5" />Add job</button>
+      </div>
     </div>
     <section class="card relative mb-8 overflow-x-auto">
       <table class="table min-w-[1040px] text-[13px]">
@@ -297,6 +339,30 @@ function removeDown() {
           <button type="button" class="btn btn-quiet" @click="downForm = null">Cancel</button>
           <button class="btn" :disabled="busy">{{ busy ? 'Saving…' : 'Save' }}</button>
         </div>
+      </div>
+    </form>
+  </Modal>
+
+  <Modal v-if="machineList" title="Machines" wide @close="machineList = null">
+    <form @submit.prevent="saveMachines">
+      <ErrorBox :error="machineError" />
+      <p class="mb-4 text-[13px] text-ink-2">The machines you can pick for a job or a stop.</p>
+      <div class="overflow-x-auto">
+        <table class="table min-w-[440px] text-[13px]">
+          <thead><tr><th>Name</th><th>Note</th><th class="w-16">In use</th></tr></thead>
+          <tbody>
+            <tr v-for="(m, i) in machineList" :key="m.id || `new${i}`">
+              <td><input v-model="m.name" class="input h-8" maxlength="80" :required="!!m.id" aria-label="Name" /></td>
+              <td><input v-model="m.note" class="input h-8" maxlength="300" aria-label="Note" /></td>
+              <td><input v-model="m.active" type="checkbox" class="h-4 w-4 accent-ink" aria-label="In use" /></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <button type="button" class="btn btn-quiet btn-sm mt-3" @click="machineList.push({ id: 0, name: '', batch_capacity_kg: '', note: '', active: true })"><Plus :size="16" :stroke-width="1.5" />Add machine</button>
+      <div class="sticky bottom-0 -mx-5 -mb-5 mt-5 flex justify-end gap-2 border-t border-line bg-card px-5 py-4">
+        <button type="button" class="btn btn-quiet" @click="machineList = null">Cancel</button>
+        <button class="btn" :disabled="machineBusy">{{ machineBusy ? 'Saving…' : 'Save machines' }}</button>
       </div>
     </form>
   </Modal>

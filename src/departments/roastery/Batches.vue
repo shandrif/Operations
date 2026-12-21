@@ -2,7 +2,7 @@
 // Roasting batches, filled in like the PRODUCTION UPDATES workbook: each month keeps its sheet's own formulas, so every
 // figure is what Excel would show. Enter a day's batches, or read the month with its totals.
 import { computed, onMounted, ref } from 'vue';
-import { ChevronLeft, ChevronRight, Plus, Scale, Settings2 } from 'lucide-vue-next';
+import { ChevronLeft, ChevronRight, Plus, Scale } from 'lucide-vue-next';
 import { api } from '@/api';
 import { fmtMonth, todayLocal } from '@/format';
 import ErrorBox from '@/components/ErrorBox.vue';
@@ -11,7 +11,7 @@ import { evaluate, type SheetData } from '../../../worker/sheet';
 import { batchSizeChanges, batchSizes, readLayout, type BatchSize } from '../../../worker/roast-sheet';
 import RoastDayForm from './RoastDayForm.vue';
 import RoastMonthView from './RoastMonthView.vue';
-import type { RoastMachine, RoastSheet, RoastSheetTab } from './types';
+import type { RoastSheet, RoastSheetTab } from './types';
 
 // ---------- months ----------
 const tabs = ref<RoastSheetTab[]>([]);
@@ -88,6 +88,7 @@ onMounted(async () => {
 // ---------- batch sizes: the kg each batch of a blend counts as ----------
 interface SizeForm { letter: string; label: string; green: string | number; roasted: string | number }
 const sizes = ref<SizeForm[] | null>(null);
+const s = (v: number | null) => (v == null ? '' : String(v));
 const sizeError = ref<string | null>(null);
 const sizeBusy = ref(false);
 function openSizes() {
@@ -113,45 +114,6 @@ async function saveSizes() {
   }
 }
 
-// ---------- machines (the Maintenance tab's list) ----------
-interface MachineForm { id: number; name: string; batch_capacity_kg: string | number; note: string; active: boolean }
-const machines = ref<MachineForm[] | null>(null);
-// What each machine looked like when loaded or last saved, so Save sends only rows that changed since.
-let saved = new Map<number, string>();
-const machineError = ref<string | null>(null);
-const busy = ref(false);
-const s = (v: number | null) => (v == null ? '' : String(v));
-const n = (v: string | number) => (v === '' || v == null ? null : Number(v));
-const norm = (v: unknown) => JSON.stringify(v, (_k, x) => (typeof x === 'number' ? String(x) : x));
-async function openMachines() {
-  machineError.value = null;
-  pageError.value = null;
-  try {
-    const list = (await api<{ machines: RoastMachine[] }>('/roastery/machines')).machines;
-    machines.value = list.map((m) => ({ id: m.id, name: m.name, batch_capacity_kg: s(m.batch_capacity_kg), note: m.note, active: !!m.active }));
-    saved = new Map(machines.value.map((m) => [m.id, norm(m)]));
-  } catch (e) {
-    pageError.value = (e as Error).message;
-  }
-}
-async function saveMachines() {
-  busy.value = true;
-  machineError.value = null;
-  try {
-    for (const m of machines.value!) {
-      if (m.id ? saved.get(m.id) === norm(m) : !m.name.trim()) continue;
-      const body = { name: m.name, batch_capacity_kg: n(m.batch_capacity_kg), note: m.note, active: m.active };
-      if (m.id) await api(`/roastery/machines/${m.id}`, { method: 'PATCH', body });
-      else m.id = (await api<{ machine: { id: number } }>('/roastery/machines', { body })).machine.id;
-      saved.set(m.id, norm(m)); // only this row: a later failure leaves the rest to be sent again
-    }
-    machines.value = null;
-  } catch (e) {
-    machineError.value = (e as Error).message;
-  } finally {
-    busy.value = false;
-  }
-}
 </script>
 
 <template>
@@ -170,7 +132,6 @@ async function saveMachines() {
         <button class="h-8 rounded-lg px-3 text-[13px] transition-colors" :class="view === 'month' ? 'bg-ink text-white' : 'text-ink-2 hover:bg-raised'" @click="setView('month')">Month</button>
       </div>
       <button class="btn btn-quiet btn-sm" :disabled="!layout" @click="openSizes"><Scale :size="16" :stroke-width="1.5" />Batch sizes</button>
-      <button class="btn btn-quiet btn-sm" @click="openMachines"><Settings2 :size="16" :stroke-width="1.5" />Machines</button>
     </div>
   </div>
 
@@ -206,28 +167,4 @@ async function saveMachines() {
     </form>
   </Modal>
 
-  <Modal v-if="machines" title="Machines" wide @close="machines = null">
-    <form @submit.prevent="saveMachines">
-      <ErrorBox :error="machineError" />
-      <p class="mb-4 text-[13px] text-ink-2">The machines the Maintenance tab offers.</p>
-      <div class="overflow-x-auto">
-        <table class="table min-w-[560px] text-[13px]">
-          <thead><tr><th>Name</th><th class="w-24 num">Batch kg</th><th>Note</th><th class="w-16">In use</th></tr></thead>
-          <tbody>
-            <tr v-for="(m, i) in machines" :key="m.id || `new${i}`">
-              <td><input v-model="m.name" class="input h-8" maxlength="80" :required="!!m.id" aria-label="Name" /></td>
-              <td><input v-model="m.batch_capacity_kg" class="input h-8 text-right tabular-nums" type="number" min="0" step="any" inputmode="decimal" aria-label="Batch capacity in kg" /></td>
-              <td><input v-model="m.note" class="input h-8" maxlength="300" aria-label="Note" /></td>
-              <td><input v-model="m.active" type="checkbox" class="h-4 w-4 accent-ink" aria-label="In use" /></td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <button type="button" class="btn btn-quiet btn-sm mt-3" @click="machines.push({ id: 0, name: '', batch_capacity_kg: '', note: '', active: true })"><Plus :size="16" :stroke-width="1.5" />Add machine</button>
-      <div class="sticky bottom-0 -mx-5 -mb-5 mt-5 flex justify-end gap-2 border-t border-line bg-card px-5 py-4">
-        <button type="button" class="btn btn-quiet" @click="machines = null">Cancel</button>
-        <button class="btn" :disabled="busy">{{ busy ? 'Saving…' : 'Save machines' }}</button>
-      </div>
-    </form>
-  </Modal>
 </template>
