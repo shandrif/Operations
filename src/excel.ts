@@ -1,4 +1,5 @@
 // HM-branded Excel export. ExcelJS is loaded only when someone exports.
+import { evaluate, type SheetData } from '../worker/sheet';
 
 export interface ExportColumn<T> {
   header: string;
@@ -11,6 +12,7 @@ export interface ExportSheet<T = any> {
   name: string;
   columns: ExportColumn<T>[];
   rows: T[];
+  raw?: SheetData; // a sheet written cell for cell as it is, formulas and colours included, instead of rows
 }
 
 const INK = 'FF1D1B17';
@@ -27,6 +29,10 @@ export async function exportWorkbook(fileTitle: string, subtitle: string, sheets
   wb.created = new Date();
 
   for (const sheet of sheets) {
+    if (sheet.raw) {
+      writeRaw(wb.addWorksheet(sheet.name.replace(/[\\/?*[\]:]/g, ' ').slice(0, 31)), sheet.raw);
+      continue;
+    }
     const ws = wb.addWorksheet(sheet.name.replace(/[\\/?*[\]:]/g, ' ').slice(0, 31), {
       views: [{ state: 'frozen', ySplit: 4, showGridLines: false }],
       properties: { tabColor: { argb: TAN } },
@@ -93,4 +99,29 @@ export async function exportWorkbook(fileTitle: string, subtitle: string, sheets
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+// Writes a stored sheet back as Excel had it: values, dates, formulas with their results, fills, fonts, borders,
+// merged cells, column widths and row heights.
+function writeRaw(ws: import('exceljs').Worksheet, data: SheetData) {
+  const results = evaluate(data.cells);
+  for (const [a, c] of Object.entries(data.cells)) {
+    const cell = ws.getCell(a);
+    if (c.f != null) {
+      const r = results.get(a);
+      cell.value = { formula: c.f, result: typeof r === 'object' && r ? { error: r.err } : (r ?? undefined) } as any;
+    } else if (c.d != null) cell.value = new Date(`${c.d}T00:00:00Z`);
+    else if (c.v != null) cell.value = c.v;
+    const st = c.s != null ? data.styles[c.s] : undefined;
+    if (!st) continue;
+    if (st.bg) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${st.bg}` } };
+    cell.font = { name: 'Calibri', size: st.sz ?? 11, bold: !!st.b, color: { argb: `FF${st.fg ?? '000000'}` } };
+    if (st.h || st.va || st.wrap) cell.alignment = { horizontal: st.h, vertical: st.va === 'center' ? 'middle' : st.va, wrapText: !!st.wrap };
+    const side = (s?: string) => (s ? { style: s as any } : undefined);
+    if (st.bl || st.br || st.bt || st.bb) cell.border = { left: side(st.bl), right: side(st.br), top: side(st.bt), bottom: side(st.bb) };
+    if (st.fmt) cell.numFmt = st.fmt;
+  }
+  for (const m of data.merges) ws.mergeCells(m);
+  for (const [k, w] of Object.entries(data.cols)) ws.getColumn(k).width = w;
+  for (const [k, h] of Object.entries(data.rows)) ws.getRow(Number(k)).height = h;
 }

@@ -5,13 +5,12 @@ import type { ExportColumn, ExportSheet } from '@/excel';
 import { addDays, fmtDay, fmtMonth, shiftMonth, todayLocal, weekLabel, weekday } from '@/format';
 import { activitySheet } from '@/activity';
 import { defaultTitle, updateRows, type FactoryUpdate } from '../../../worker/factory-update';
-import { GROUPS, GROUP_LABEL, summarise } from '../../../worker/roast-calc';
 import { maturingLots, maturingStock, producedAfter } from '../../../worker/maturing';
 import { restDays } from '../../../worker/packaging';
 import { downtimeHours, duration, jobStatus } from '../../../worker/maintenance';
 import { b2bRows } from '../../../worker/b2b';
 import { gasHistory, isLow } from '../../../worker/gas';
-import { STATUS_LABEL, daysOnHand, latestLevels, tons, utilisation, type DayInfo, type Entry, type Order, type Product, type Production, type Stock, type Week, type WeekReport, type RoastData, type Maturing, type PackingData, type PackMaterialsData, type GreenSample, RESULT_LABEL, type MaintenanceData, type MaintJob, type Downtime, type B2BData, type OvertimeData, type GasData } from './types';
+import { STATUS_LABEL, daysOnHand, latestLevels, tons, utilisation, type DayInfo, type Entry, type Order, type Product, type Production, type Stock, type Week, type WeekReport, type RoastSheet, type RoastSheetTab, type Maturing, type PackingData, type PackMaterialsData, type GreenSample, RESULT_LABEL, type MaintenanceData, type MaintJob, type Downtime, type B2BData, type OvertimeData, type GasData } from './types';
 
 interface GridRow { code: string; old: string; name: string; unit: string; total: number; days: Record<string, number> }
 
@@ -102,56 +101,16 @@ async function updatesSheet(from: string, to: string): Promise<ExportSheet> {
   };
 }
 
-/** Roasting within [from, to], like the PRODUCTION UPDATES sheet: batches of each blend per day, then totals by blend. */
+/** The roasting sheets of the months in [from, to], exactly as they are: the PRODUCTION UPDATES workbook. */
 async function roastSheets(from: string, to: string): Promise<ExportSheet[]> {
-  const d = await api<RoastData>(`/roastery/roast?from=${from}&to=${to}`);
-  const sum = summarise(d.blends, d.lines, d.days);
-  const kg = '#,##0';
-  const batches = (v: number | null | undefined) => (v == null || Number.isInteger(v) ? '#,##0' : '#,##0.0#');
-  type Day = (typeof sum.days)[number];
-  const used = sum.blends; // blends roasted in the period, in blend order
-  return [
-    {
-      name: 'Roasting by day',
-      rows: sum.days,
-      columns: [
-        { header: 'Date', value: (x: Day) => new Date(`${x.date}T00:00:00`), format: 'dd-mmm-yyyy', width: 13 },
-        ...used.map((b) => ({ header: b.name, value: (x: Day) => x.by_blend[b.blend_id] ?? null, format: (x: Day) => batches(x.by_blend[b.blend_id]), width: Math.max(9, Math.min(b.name.length + 2, 18)) })),
-        { header: 'Rejection kg', value: (x: Day) => x.rejection_kg, format: '#,##0.#', width: 12 },
-        { header: 'Roasted kg', value: (x: Day) => x.roasted_kg, format: kg, width: 12 },
-        { header: 'Green kg', value: (x: Day) => x.green_in_kg, format: kg, width: 12 },
-        { header: 'Note', value: (x: Day) => x.note, width: 24 },
-      ],
-    },
-    {
-      name: 'Roasting by blend',
-      rows: [...used.map((b) => ({ label: b.name, group: GROUP_LABEL[b.grp], ...b })), ...GROUPS.filter((g) => sum.groups[g].batches).map((g) => ({ label: `All ${GROUP_LABEL[g].toLowerCase()}`, group: '', ...sum.groups[g] })), { label: 'Total', group: '', ...sum.total, share_pct: sum.total.batches ? 100 : null }],
-      columns: [
-        { header: 'Blend', value: (x) => x.label, width: 22 },
-        { header: 'Group', value: (x) => x.group, width: 10 },
-        { header: 'Batches', value: (x) => x.batches, format: (x) => batches(x.batches), width: 10 },
-        { header: 'Green kg', value: (x) => x.green_kg, format: kg, width: 12 },
-        { header: 'Roasted kg', value: (x) => x.roasted_kg, format: kg, width: 12 },
-        { header: 'Share of green %', value: (x) => (x.share_pct == null ? null : Math.round(x.share_pct * 10) / 10), format: '0.0', width: 16 },
-      ],
-    },
-    {
-      name: 'Roasting totals',
-      rows: [
-        { item: 'Roasted kg', value: sum.total.roasted_kg },
-        { item: 'Green kg into batches', value: sum.total.green_kg },
-        { item: 'Rejection kg', value: sum.total.rejection_kg },
-        { item: 'All green used kg', value: sum.total.green_in_kg },
-        { item: 'Yield % (roasted against all green used)', value: sum.total.yield_pct == null ? null : Math.round(sum.total.yield_pct * 10) / 10 },
-        { item: 'Kg per machine hour', value: sum.total.kg_per_machine_hour == null ? null : Math.round(sum.total.kg_per_machine_hour * 10) / 10 },
-        { item: 'Kg per labour hour', value: sum.total.kg_per_labour_hour == null ? null : Math.round(sum.total.kg_per_labour_hour * 10) / 10 },
-      ],
-      columns: [
-        { header: 'Item', value: (x) => x.item, width: 40 },
-        { header: 'Value', value: (x) => x.value, format: '#,##0.0', width: 14 },
-      ],
-    },
-  ];
+  const { sheets } = await api<{ sheets: RoastSheetTab[] }>('/roastery/roast-sheets');
+  const wanted = sheets.filter((s) => s.month >= from.slice(0, 7) && s.month <= to.slice(0, 7));
+  const out: ExportSheet[] = [];
+  for (const s of wanted) {
+    const r = await api<RoastSheet>(`/roastery/roast-sheets/${s.month}`);
+    out.push({ name: `Roasting ${r.tab.trim()}`, columns: [], rows: [], raw: r.data });
+  }
+  return out;
 }
 
 /** Packing within [from, to], line by line, and the latest count of each packaging material. */

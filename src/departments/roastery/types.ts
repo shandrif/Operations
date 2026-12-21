@@ -1,4 +1,3 @@
-import type { Group } from '../../../worker/roast-calc';
 import type { AuditEntry } from '@/api';
 import type { MaturingProduct, ProductionRow } from '../../../worker/maturing';
 
@@ -96,11 +95,10 @@ export const shortName = (n: string) =>
   n.replace(/^Roasted Coffee Beans\s*/i, '').replace(/^Roasted coffee\s*/i, '').replace(/^Roasted\s+/i, '').replace(/^\(([^()]*)\)\s*/, '$1 ').trim() || n;
 
 // ---------- roasting batches ----------
+import type { SheetData } from '../../../worker/sheet';
+export interface RoastSheetTab { month: string; tab: string }
+export interface RoastSheet { month: string; tab: string; data: SheetData }
 export interface RoastMachine { id: number; name: string; batch_capacity_kg: number | null; minutes_per_batch: number | null; staff: number | null; active: number; sort_order: number; note: string }
-export interface RoastBlend { id: number; name: string; grp: Group; green_kg: number; roasted_kg: number; machine_id: number | null; active: number; sort_order: number }
-export interface RoastDayRow { date: string; rejection_kg: number | null; note: string; updated_at: string; updated_by_name: string | null }
-export interface RoastLineRow { date: string; blend_id: number; batches: number; green_per_batch: number; roasted_per_batch: number; minutes: number | null; staff: number | null }
-export interface RoastData { from: string; to: string; machines: RoastMachine[]; blends: RoastBlend[]; days: RoastDayRow[]; lines: RoastLineRow[] }
 
 // ---------- maturing ----------
 export interface Maturing { today: string; days: number; products: (MaturingProduct & { name: string })[]; production: ProductionRow[]; unlinked: string[] }

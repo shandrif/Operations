@@ -6,6 +6,7 @@ import { cleanSections, type Section } from './factory-update';
 import { MATURING_DAYS, toItemUnit } from './maturing';
 import { LIMITS, RESULTS, sheetKey, uploadNew } from './samples';
 import { dateTime } from './maintenance';
+import { cellInput, MAX_COL, MAX_ROW, newMonth, parseAddr, readInput, tabName, type Cell, type SheetData } from './sheet';
 
 
 const r = new Hono<AppEnv>();
@@ -542,7 +543,6 @@ r.delete('/updates/:id', async (c) => {
 // A save's version stamp: the time to the millisecond plus a random part, so two saves never share one.
 const saveToken = () => `${new Date().toISOString()} ${crypto.randomUUID().slice(0, 8)}`;
 const MACHINE_COLS = 'id, name, batch_capacity_kg, minutes_per_batch, staff, active, sort_order, note';
-const BLEND_COLS = 'id, name, grp, green_kg, roasted_kg, machine_id, active, sort_order';
 // Minutes for one batch: more than 0 and at most 10 hours. Staff: a head count, at most 100.
 const minutes = (v: unknown, field: string) => {
   const m = num(v, field);
@@ -554,12 +554,6 @@ const staff = (v: unknown, field: string) => {
   if (n != null && n > 100) fail(400, `${field} can be at most 100.`);
   return n;
 };
-// Kg a batch: more than 0 and at most 1,000.
-const perBatch = (v: unknown, field: string) => {
-  const n = num(v, field, { allowNull: false })!;
-  if (n <= 0 || n > 1000) fail(400, `${field} must be more than 0 and at most 1,000.`);
-  return n;
-};
 const machineBody = (b: Record<string, unknown>) => ({
   name: str(b.name, 'Name', 80),
   batch_capacity_kg: num(b.batch_capacity_kg, 'Batch capacity'),
@@ -567,40 +561,9 @@ const machineBody = (b: Record<string, unknown>) => ({
   staff: staff(b.staff, 'Staff'),
   note: text(b.note, 300),
 });
-const GROUP_KEYS = ['espresso', 'drip', 'other'];
-const blendBody = async (c: Ctx, b: Record<string, unknown>) => {
-  const grp = String(b.grp ?? 'other');
-  if (!GROUP_KEYS.includes(grp)) fail(400, 'Group must be Espresso, Drip or Other.');
-  let machine_id: number | null = null;
-  if (b.machine_id !== null && b.machine_id !== undefined && b.machine_id !== '') {
-    machine_id = Number(b.machine_id);
-    if (!(await c.env.DB.prepare('SELECT 1 FROM roastery_machines WHERE id = ?').bind(machine_id).first())) fail(400, 'Unknown roaster.');
-  }
-  return {
-    name: str(b.name, 'Name', 80),
-    grp,
-    green_kg: perBatch(b.green_kg, 'Green kg a batch'),
-    roasted_kg: perBatch(b.roasted_kg, 'Roasted kg a batch'),
-    machine_id,
-  };
-};
-
-r.get('/roast', async (c) => {
-  const from = date(c.req.query('from'), 'From');
-  const to = date(c.req.query('to'), 'To');
-  if (to < from) fail(400, 'From must be before To.');
-  const [machines, blends, days, lines] = await c.env.DB.batch([
-    c.env.DB.prepare(`SELECT ${MACHINE_COLS} FROM roastery_machines ORDER BY sort_order, id`),
-    c.env.DB.prepare(`SELECT ${BLEND_COLS} FROM roastery_blends ORDER BY sort_order, id`),
-    c.env.DB.prepare(
-      `SELECT d.date, d.rejection_kg, d.note, d.updated_at, u.name AS updated_by_name
-       FROM roastery_roast_days d LEFT JOIN users u ON u.id = d.updated_by WHERE d.date BETWEEN ? AND ? ORDER BY d.date`,
-    ).bind(from, to),
-    c.env.DB.prepare(
-      'SELECT date, blend_id, batches, green_per_batch, roasted_per_batch, minutes, staff FROM roastery_roast_lines WHERE date BETWEEN ? AND ? ORDER BY date',
-    ).bind(from, to),
-  ]);
-  return c.json({ from, to, machines: machines.results, blends: blends.results, days: days.results, lines: lines.results });
+r.get('/machines', async (c) => {
+  const { results } = await c.env.DB.prepare(`SELECT ${MACHINE_COLS} FROM roastery_machines ORDER BY sort_order, id`).all();
+  return c.json({ machines: results });
 });
 
 r.post('/machines', async (c) => {
@@ -641,114 +604,105 @@ r.patch('/machines/:id', async (c) => {
   }
 });
 
-r.post('/blends', async (c) => {
-  const b = await body(c);
-  const x = { ...(await blendBody(c, b)), active: b.active === false ? 0 : 1 };
-  try {
-    const row = await c.env.DB.prepare(
-      `INSERT INTO roastery_blends (name, grp, green_kg, roasted_kg, machine_id, active, sort_order)
-       VALUES (?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM roastery_blends)) RETURNING ${BLEND_COLS}`,
-    )
-      .bind(x.name, x.grp, x.green_kg, x.roasted_kg, x.machine_id, x.active)
-      .first<{ id: number }>();
-    await log(c, 'create', 'blend', row!.id, x);
-    return c.json({ blend: row }, 201);
-  } catch (e) {
-    if (String(e).includes('UNIQUE')) fail(409, 'A blend with that name already exists.');
-    throw e;
-  }
+// ---------- roasting sheets ----------
+// Roasting batches are the PRODUCTION UPDATES workbook: one sheet a month, kept cell by cell with its own formulas.
+
+const nextMonth = (m: string) => {
+  const [y, mo] = m.split('-').map(Number);
+  return mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, '0')}`;
+};
+type SheetRow = { month: string; tab: string; data: string; updated_at: string };
+const loadSheet = async (c: Ctx, m: string) => {
+  const row = await c.env.DB.prepare('SELECT month, tab, data, updated_at FROM roastery_roast_sheets WHERE month = ?').bind(m).first<SheetRow>();
+  if (!row) fail(404, 'There is no sheet for that month.');
+  return { ...row!, sheet: JSON.parse(row!.data) as SheetData };
+};
+// Writes a sheet only if nobody else wrote it since it was read; false if they did.
+const writeSheet = async (c: Ctx, m: string, seen: string, data: SheetData) => {
+  const res = await c.env.DB.prepare('UPDATE roastery_roast_sheets SET data = ?, updated_by = ?, updated_at = ? WHERE month = ? AND updated_at = ?')
+    .bind(JSON.stringify(data), c.get('user').id, saveToken(), m, seen)
+    .run();
+  return res.meta.changes > 0;
+};
+
+r.get('/roast-sheets', async (c) => {
+  const { results } = await c.env.DB.prepare('SELECT month, tab FROM roastery_roast_sheets ORDER BY month').all<{ month: string; tab: string }>();
+  const last = results.at(-1)?.month;
+  // The next month can be started once it has begun.
+  const can_start = last && nextMonth(last) <= saudiToday().slice(0, 7) ? nextMonth(last) : null;
+  return c.json({ sheets: results, can_start });
 });
 
-r.patch('/blends/:id', async (c) => {
-  const id = Number(c.req.param('id'));
-  const before = await c.env.DB.prepare(`SELECT ${BLEND_COLS} FROM roastery_blends WHERE id = ?`).bind(id).first<any>();
-  if (!before) return fail(404, 'Blend not found.');
-  const b = await body(c);
-  const x = { ...(await blendBody(c, { ...before, ...b })), active: (b.active ?? before.active) ? 1 : 0 };
-  try {
-    const row = await c.env.DB.prepare(
-      `UPDATE roastery_blends SET name = ?, grp = ?, green_kg = ?, roasted_kg = ?, machine_id = ?, active = ? WHERE id = ? RETURNING ${BLEND_COLS}`,
-    )
-      .bind(x.name, x.grp, x.green_kg, x.roasted_kg, x.machine_id, x.active, id)
-      .first();
-    await log(c, 'update', 'blend', id, { before, after: x });
-    return c.json({ blend: row });
-  } catch (e) {
-    if (String(e).includes('UNIQUE')) fail(409, 'A blend with that name already exists.');
-    throw e;
-  }
+r.get('/roast-sheets/:month', async (c) => {
+  const s = await loadSheet(c, monthParam(c.req.param('month')));
+  return c.json({ month: s.month, tab: s.tab, data: s.sheet });
 });
 
-// Saves one day: batches of each blend, the rejection and the note, replacing what was there. A blend already on the
-// day keeps the minutes and staff it was saved with; a new one takes its roaster's current figures.
-r.put('/roast/:date', async (c) => {
-  const d = date(c.req.param('date'));
-  if (d > saudiToday()) fail(400, 'That day has not come yet.');
-  const b = await body<{ rejection_kg?: unknown; note?: unknown; lines?: any[]; updated_at?: unknown }>(c);
-  if (!Array.isArray(b.lines)) fail(400, 'Lines are required.');
-  if (b.lines!.length > 100) fail(400, 'A day can have at most 100 blends.');
-  const rejection_kg = num(b.rejection_kg, 'Rejection kg');
-  if (rejection_kg != null && rejection_kg > 100_000) fail(400, 'Rejection kg can be at most 100,000.');
-  const note = text(b.note, 300);
-  const [blendRows, oldDay, oldLines] = await c.env.DB.batch([
-    c.env.DB.prepare('SELECT b.id, b.name, m.minutes_per_batch, m.staff FROM roastery_blends b LEFT JOIN roastery_machines m ON m.id = b.machine_id'),
-    c.env.DB.prepare('SELECT rejection_kg, note, updated_at FROM roastery_roast_days WHERE date = ?').bind(d),
-    c.env.DB.prepare('SELECT blend_id, batches, green_per_batch, roasted_per_batch, minutes, staff FROM roastery_roast_lines WHERE date = ?').bind(d),
-  ]);
-  const blends = new Map((blendRows.results as { id: number; name: string; minutes_per_batch: number | null; staff: number | null }[]).map((x) => [x.id, x]));
-  const kept = new Map((oldLines.results as { blend_id: number; minutes: number | null; staff: number | null }[]).map((x) => [x.blend_id, x]));
-  const seenBlends = new Set<number>();
-  const lines = b.lines!.map((x, i) => {
-    const blend = blends.get(Number(x?.blend_id));
-    if (!blend) fail(400, `Unknown blend on line ${i + 1}.`);
-    if (seenBlends.has(blend!.id)) fail(400, `${blend!.name} is on the day twice.`);
-    seenBlends.add(blend!.id);
-    const batches = num(x?.batches, `Batches of ${blend!.name}`, { allowNull: false })!;
-    if (batches <= 0 || batches > 1000) fail(400, `Batches of ${blend!.name} must be more than 0 and at most 1,000.`);
-    const old = kept.get(blend!.id);
-    return {
-      blend_id: blend!.id,
-      name: blend!.name,
-      batches,
-      green_per_batch: perBatch(x?.green_per_batch, `Green kg a batch of ${blend!.name}`),
-      roasted_per_batch: perBatch(x?.roasted_per_batch, `Roasted kg a batch of ${blend!.name}`),
-      minutes: old ? old.minutes : blend!.minutes_per_batch,
-      staff: old ? old.staff : blend!.staff,
-    };
-  });
+// Starts the next month as a copy of the last sheet, like copying the tab in Excel.
+r.post('/roast-sheets', async (c) => {
+  const m = monthParam((await body<{ month?: unknown }>(c)).month);
+  const last = await c.env.DB.prepare('SELECT month, data FROM roastery_roast_sheets ORDER BY month DESC LIMIT 1').first<{ month: string; data: string }>();
+  if (!last) return fail(400, 'There is no sheet to copy.');
+  if (m !== nextMonth(last.month)) fail(400, `The next sheet to start is ${tabName(nextMonth(last.month))}.`);
+  if (m > saudiToday().slice(0, 7)) fail(400, 'That month has not started yet.');
+  const data = newMonth(JSON.parse(last.data), m);
+  try {
+    await c.env.DB.prepare('INSERT INTO roastery_roast_sheets (month, tab, data, updated_by, updated_at) VALUES (?, ?, ?, ?, ?)')
+      .bind(m, tabName(m), JSON.stringify(data), c.get('user').id, saveToken())
+      .run();
+  } catch (e) {
+    if (String(e).includes('UNIQUE')) fail(409, 'That month was just started by someone else. Reload the page.');
+    throw e;
+  }
+  await log(c, 'create', 'roasting sheet', null, { month: m, tab: tabName(m), copied_from: last.month });
+  return c.json({ month: m, tab: tabName(m) }, 201);
+});
 
-  // The screen sends the updated_at it loaded. The day row only changes if it still carries that value, and the lines
-  // only change if the day row now carries this save's token, so a newer save by someone else is never overwritten.
-  const seen = typeof b.updated_at === 'string' ? b.updated_at : null;
-  const token = saveToken();
-  const me = c.get('user').id;
-  const mine = 'EXISTS (SELECT 1 FROM roastery_roast_days WHERE date = ? AND updated_at = ?)';
-  const empty = !lines.length && rejection_kg == null && !note;
-  const res = await c.env.DB.batch([
-    c.env.DB.prepare(
-      // A save that loaded a day row needs that row to still be there: if someone emptied the day since, it is refused.
-      `INSERT INTO roastery_roast_days (date, rejection_kg, note, updated_by, updated_at)
-       SELECT ?, ?, ?, ?, ? WHERE ? IS NULL OR EXISTS (SELECT 1 FROM roastery_roast_days WHERE date = ?)
-       ON CONFLICT(date) DO UPDATE SET rejection_kg = excluded.rejection_kg, note = excluded.note, updated_by = excluded.updated_by, updated_at = excluded.updated_at
-       WHERE roastery_roast_days.updated_at IS ?`,
-    ).bind(d, rejection_kg, note, me, token, seen, d, seen),
-    c.env.DB.prepare(`DELETE FROM roastery_roast_lines WHERE date = ? AND ${mine}`).bind(d, d, token),
-    ...lines.map((x) =>
-      c.env.DB.prepare(
-        `INSERT INTO roastery_roast_lines (date, blend_id, batches, green_per_batch, roasted_per_batch, minutes, staff) SELECT ?, ?, ?, ?, ?, ?, ? WHERE ${mine}`,
-      ).bind(d, x.blend_id, x.batches, x.green_per_batch, x.roasted_per_batch, x.minutes, x.staff, d, token),
-    ),
-    // A day left with nothing on it is removed, so it does not show as a day without roasting.
-    ...(empty ? [c.env.DB.prepare('DELETE FROM roastery_roast_days WHERE date = ? AND updated_at = ?').bind(d, token)] : []),
-  ]);
-  if (!res[0].meta.changes) return fail(409, 'Someone else saved this day after you opened it. Reload the page to see their changes.');
-  const { updated_at: _u, ...before } = (oldDay.results[0] as any) ?? {};
-  await log(c, 'update', 'roasting batches', null, {
-    date: d,
-    before: { ...before, lines: oldLines.results },
-    after: { rejection_kg, note, lines: lines.map(({ name: _n, ...x }) => x) },
+// Changes cells. Each change says what the cell held when it was read (as typed: =formula, number, text or date), so a
+// cell someone else changed since is never overwritten.
+r.patch('/roast-sheets/:month', async (c) => {
+  const m = monthParam(c.req.param('month'));
+  const b = await body<{ changes?: unknown }>(c);
+  if (!Array.isArray(b.changes) || !b.changes.length) fail(400, 'Nothing to change.');
+  const changes = b.changes as { cell?: unknown; from?: unknown; to?: unknown }[];
+  if (changes.length > 5000) fail(400, 'At most 5,000 cells can change at once.');
+  const parsed = changes.map((x) => {
+    const cell = typeof x?.cell === 'string' ? x.cell.toUpperCase() : '';
+    const p = parseAddr(cell);
+    if (!p || p.row > MAX_ROW || p.col > MAX_COL) fail(400, `${cell || 'A cell'} is outside the sheet.`);
+    if (typeof x.from !== 'string' || typeof x.to !== 'string') fail(400, `Change to ${cell} is incomplete.`);
+    if ((x.to as string).length > 500) fail(400, `${cell} can hold at most 500 characters.`);
+    return { cell, p: p!, from: x.from as string, to: x.to as string };
   });
-  return c.json({ ok: true, updated_at: empty ? null : token });
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const s = await loadSheet(c, m);
+    const cells = s.sheet.cells;
+    const stale = parsed.filter((x) => cellInput(cells[x.cell]) !== x.from).map((x) => x.cell);
+    if (stale.length) fail(409, `Someone else changed ${stale.slice(0, 5).join(', ')}${stale.length > 5 ? '…' : ''} since you opened the sheet. It has been reloaded.`);
+    const done: { cell: string; before: string; after: string }[] = [];
+    for (const x of parsed) {
+      const old = cells[x.cell];
+      const isDate = old?.s != null && s.sheet.styles[old.s]?.fmt?.includes('mmm') === true;
+      let next: Omit<Cell, 's'> | null;
+      try {
+        next = readInput(x.to, isDate);
+      } catch (e) {
+        return fail(400, `${x.cell}: ${(e as Error).message}`);
+      }
+      const merged: Cell = { ...(next ?? {}), ...(old?.s != null ? { s: old.s } : {}) };
+      if (Object.keys(merged).length) cells[x.cell] = merged;
+      else delete cells[x.cell];
+      s.sheet.maxRow = Math.max(s.sheet.maxRow, x.p.row);
+      s.sheet.maxCol = Math.max(s.sheet.maxCol, x.p.col);
+      if (x.from !== cellInput(cells[x.cell])) done.push({ cell: x.cell, before: x.from, after: cellInput(cells[x.cell]) });
+    }
+    if (!done.length) return c.json({ ok: true });
+    if (await writeSheet(c, m, s.updated_at, s.sheet)) {
+      await log(c, 'update', 'roasting sheet', null, { month: m, tab: s.tab, changes: done });
+      return c.json({ ok: true });
+    }
+  }
+  return fail(409, 'The sheet is being changed by someone else. Try again.');
 });
 
 // ---------- packaging ----------
