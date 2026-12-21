@@ -1058,48 +1058,51 @@ const monthParam = (v: unknown) => {
 
 r.get('/b2b', async (c) => {
   const month = monthParam(c.req.query('month'));
-  const [products, produced, sold] = await c.env.DB.batch([
+  const [products, lines] = await c.env.DB.batch([
     c.env.DB.prepare('SELECT id, code, name, unit, b2b, active FROM roastery_products ORDER BY sort_order, id'),
-    c.env.DB.prepare(
-      `SELECT product_id, SUM(quantity) AS quantity FROM roastery_production WHERE date BETWEEN ? AND ? GROUP BY product_id`,
-    ).bind(`${month}-01`, `${month}-31`),
-    c.env.DB.prepare('SELECT product_id, quantity, updated_at FROM roastery_b2b_sales WHERE month = ?').bind(month),
+    c.env.DB.prepare('SELECT product_id, required, completed, updated_at FROM roastery_b2b WHERE month = ?').bind(month),
   ]);
-  return c.json({ month, products: products.results, produced: produced.results, sold: sold.results });
+  return c.json({ month, products: products.results, lines: lines.results });
 });
 
-// Saves the sold quantities typed for a month. Only the items sent change; a null quantity clears it.
+// Saves the required and completed figures typed for a month. Only the items sent change; both empty clears the item.
 r.put('/b2b/:month', async (c) => {
   const month = monthParam(c.req.param('month'));
   if (month > saudiToday().slice(0, 7)) fail(400, 'That month has not started yet.');
-  const b = await body<{ sold?: { product_id?: unknown; quantity?: unknown }[] }>(c);
-  if (!Array.isArray(b.sold) || !b.sold.length) fail(400, 'Nothing to save.');
-  if (b.sold!.length > 500) fail(400, 'Too many items.');
-  const ids = new Set(
-    ((await c.env.DB.prepare('SELECT id FROM roastery_products').all<{ id: number }>()).results).map((p) => p.id),
+  const b = await body<{ lines?: { product_id?: unknown; required?: unknown; completed?: unknown }[] }>(c);
+  if (!Array.isArray(b.lines) || !b.lines.length) fail(400, 'Nothing to save.');
+  if (b.lines!.length > 500) fail(400, 'Too many items.');
+  const names = new Map(
+    ((await c.env.DB.prepare('SELECT id, name FROM roastery_products').all<{ id: number; name: string }>()).results).map((p) => [p.id, p.name]),
   );
-  const rows = b.sold!.map((x) => {
+  const rows = b.lines!.map((x) => {
     const id = Number(x.product_id);
-    if (!ids.has(id)) fail(400, 'Unknown product.');
-    return { product_id: id, quantity: num(x.quantity, 'Sold') };
+    if (!names.has(id)) fail(400, 'Unknown product.');
+    return { product_id: id, required: num(x.required, `Required for ${names.get(id)}`), completed: num(x.completed, `Completed for ${names.get(id)}`) };
   });
   if (new Set(rows.map((x) => x.product_id)).size !== rows.length) fail(400, 'Each product can be sent once.');
-  const before = (await c.env.DB.prepare('SELECT product_id, quantity FROM roastery_b2b_sales WHERE month = ?').bind(month).all<{ product_id: number; quantity: number }>()).results;
-  const was = new Map(before.map((x) => [x.product_id, x.quantity]));
-  const changes = rows.filter((x) => (was.get(x.product_id) ?? null) !== x.quantity);
+  const before = (await c.env.DB.prepare('SELECT product_id, required, completed FROM roastery_b2b WHERE month = ?').bind(month).all<{ product_id: number; required: number | null; completed: number | null }>()).results;
+  const was = new Map(before.map((x) => [x.product_id, x]));
+  const changes = rows.filter((x) => (was.get(x.product_id)?.required ?? null) !== x.required || (was.get(x.product_id)?.completed ?? null) !== x.completed);
   if (changes.length) {
     const uid = c.get('user').id;
     await c.env.DB.batch(
       changes.map((x) =>
-        x.quantity == null
-          ? c.env.DB.prepare('DELETE FROM roastery_b2b_sales WHERE month = ? AND product_id = ?').bind(month, x.product_id)
+        x.required == null && x.completed == null
+          ? c.env.DB.prepare('DELETE FROM roastery_b2b WHERE month = ? AND product_id = ?').bind(month, x.product_id)
           : c.env.DB.prepare(
-              `INSERT INTO roastery_b2b_sales (month, product_id, quantity, updated_by) VALUES (?, ?, ?, ?)
-               ON CONFLICT (month, product_id) DO UPDATE SET quantity = excluded.quantity, updated_by = excluded.updated_by, updated_at = datetime('now')`,
-            ).bind(month, x.product_id, x.quantity, uid),
+              `INSERT INTO roastery_b2b (month, product_id, required, completed, updated_by) VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT (month, product_id) DO UPDATE SET required = excluded.required, completed = excluded.completed, updated_by = excluded.updated_by, updated_at = datetime('now')`,
+            ).bind(month, x.product_id, x.required, x.completed, uid),
       ),
     );
-    await log(c, 'update', 'B2B sales', null, { month, changes: changes.map((x) => ({ product_id: x.product_id, before: was.get(x.product_id) ?? null, after: x.quantity })) });
+    await log(c, 'update', 'B2B', null, {
+      month,
+      changes: changes.map((x) => {
+        const w = was.get(x.product_id);
+        return { product_id: x.product_id, item: names.get(x.product_id), before: { required: w?.required ?? null, completed: w?.completed ?? null }, after: { required: x.required, completed: x.completed } };
+      }),
+    });
   }
   return c.json({ saved: changes.length });
 });

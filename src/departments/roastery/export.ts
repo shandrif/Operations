@@ -233,21 +233,22 @@ async function samplesSheet(from: string, to: string): Promise<ExportSheet> {
   };
 }
 
-/** B2B items: produced in the month against sold, and the difference. */
+/** B2B items: the month's target (required) against completed, what is left and % done. */
 async function b2bSheet(month: string): Promise<ExportSheet> {
   const d = await api<B2BData>(`/roastery/b2b?month=${month}`);
-  const produced = Object.fromEntries(d.produced.map((p) => [p.product_id, p.quantity]));
-  const sold = Object.fromEntries(d.sold.map((s) => [s.product_id, s.quantity]));
+  const lines = Object.fromEntries(d.lines.map((l) => [l.product_id, { required: l.required, completed: l.completed }]));
+  const whole = (n: number | null) => (n == null || Number.isInteger(n) ? '#,##0' : '#,##0.0#');
   return {
     name: 'B2B',
-    rows: b2bRows(d.products, produced, sold),
+    rows: b2bRows(d.products, lines),
     columns: [
       { header: 'SKU', value: (r) => r.product.code, width: 14 },
       { header: 'Item', value: (r) => r.product.name, width: 44 },
       { header: 'Unit', value: (r) => r.product.unit, width: 7 },
-      { header: 'Produced', value: (r) => r.produced, format: '#,##0.##', width: 12 },
-      { header: 'Sold', value: (r) => r.sold, format: '#,##0.##', width: 12 },
-      { header: 'Difference', value: (r) => r.difference, format: '+#,##0.##;-#,##0.##;0', width: 12 },
+      { header: 'Required', value: (r) => r.required, format: (r) => whole(r.required), width: 12 },
+      { header: 'Completed', value: (r) => r.completed, format: (r) => whole(r.completed), width: 12 },
+      { header: 'Left', value: (r) => r.remaining, format: (r) => whole(r.remaining), width: 12 },
+      { header: '% done', value: (r) => (r.pct == null ? null : Math.round(r.pct * 10) / 10), format: '0.0', width: 9 },
     ],
   };
 }

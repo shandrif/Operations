@@ -12,7 +12,7 @@ export interface Product {
   sort_order: number;
   /** The roasted stock item this product fills, for the 14-day maturing count. */
   stock_item_id: number | null;
-  /** Shown in the B2B tab (produced against sold). */
+  /** Shown in the B2B tab (required against completed each month). */
   b2b: number;
 }
 export interface Entry { date: string; product_id: number; quantity: number }
@@ -155,8 +155,7 @@ export interface MaintenanceData { jobs: MaintJob[]; downtime: Downtime[]; machi
 export interface B2BData {
   month: string;
   products: { id: number; code: string; name: string; unit: 'kg' | 'pcs' | 'L'; b2b: number; active: number }[];
-  produced: { product_id: number; quantity: number }[];
-  sold: { product_id: number; quantity: number; updated_at: string }[];
+  lines: { product_id: number; required: number | null; completed: number | null; updated_at: string }[];
 }
 
 export interface OvertimeLine { id: number; name: string; employee_id: string; date: string; hours: number; reason: string; created_by_name: string | null }
