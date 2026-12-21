@@ -2,13 +2,13 @@
 // Roasting batches, filled in like the PRODUCTION UPDATES workbook: each month keeps its sheet's own formulas, so every
 // figure is what Excel would show. Enter a day's batches, or read the month with its totals.
 import { computed, onMounted, ref } from 'vue';
-import { ChevronLeft, ChevronRight, Plus, Settings2 } from 'lucide-vue-next';
+import { ChevronLeft, ChevronRight, Plus, Scale, Settings2 } from 'lucide-vue-next';
 import { api } from '@/api';
 import { fmtMonth, todayLocal } from '@/format';
 import ErrorBox from '@/components/ErrorBox.vue';
 import Modal from '@/components/Modal.vue';
 import { evaluate, type SheetData } from '../../../worker/sheet';
-import { readLayout } from '../../../worker/roast-sheet';
+import { batchSizeChanges, batchSizes, readLayout, type BatchSize } from '../../../worker/roast-sheet';
 import RoastDayForm from './RoastDayForm.vue';
 import RoastMonthView from './RoastMonthView.vue';
 import type { RoastMachine, RoastSheet, RoastSheetTab } from './types';
@@ -85,6 +85,34 @@ onMounted(async () => {
   }
 });
 
+// ---------- batch sizes: the kg each batch of a blend counts as ----------
+interface SizeForm { letter: string; label: string; green: string | number; roasted: string | number }
+const sizes = ref<SizeForm[] | null>(null);
+const sizeError = ref<string | null>(null);
+const sizeBusy = ref(false);
+function openSizes() {
+  if (!data.value || !layout.value || !leaveOk()) return;
+  sizeError.value = null;
+  sizes.value = batchSizes(data.value, layout.value).map((b: BatchSize) => ({ ...b, green: s(b.green), roasted: s(b.roasted) }));
+}
+const loss = (z: SizeForm) => (Number(z.green) > 0 && z.roasted !== '' ? `${Math.round((1 - Number(z.roasted) / Number(z.green)) * 1000) / 10}%` : '');
+async function saveSizes() {
+  sizeBusy.value = true;
+  sizeError.value = null;
+  try {
+    const list = sizes.value!.map((z) => ({ letter: z.letter, green: Number(z.green), roasted: Number(z.roasted) }));
+    const changes = batchSizeChanges(data.value!, layout.value!, list);
+    if (changes.length) await api(`/roastery/roast-sheets/${month.value}`, { method: 'PATCH', body: { changes } });
+    sizes.value = null;
+    await loadSheet();
+  } catch (e) {
+    sizeError.value = (e as Error).message;
+    if ((e as Error).message.includes('reloaded')) await loadSheet();
+  } finally {
+    sizeBusy.value = false;
+  }
+}
+
 // ---------- machines (the Maintenance tab's list) ----------
 interface MachineForm { id: number; name: string; batch_capacity_kg: string | number; note: string; active: boolean }
 const machines = ref<MachineForm[] | null>(null);
@@ -141,6 +169,7 @@ async function saveMachines() {
         <button class="h-8 rounded-lg px-3 text-[13px] transition-colors" :class="view === 'day' ? 'bg-ink text-white' : 'text-ink-2 hover:bg-raised'" @click="setView('day')">Enter a day</button>
         <button class="h-8 rounded-lg px-3 text-[13px] transition-colors" :class="view === 'month' ? 'bg-ink text-white' : 'text-ink-2 hover:bg-raised'" @click="setView('month')">Month</button>
       </div>
+      <button class="btn btn-quiet btn-sm" :disabled="!layout" @click="openSizes"><Scale :size="16" :stroke-width="1.5" />Batch sizes</button>
       <button class="btn btn-quiet btn-sm" @click="openMachines"><Settings2 :size="16" :stroke-width="1.5" />Machines</button>
     </div>
   </div>
@@ -152,6 +181,30 @@ async function saveMachines() {
     <RoastDayForm v-if="view === 'day'" ref="dayForm" v-model:date="date" :month="month!" :data="data" :layout="layout" @saved="loadSheet" />
     <RoastMonthView v-else :data="data" :layout="layout" :values="values" @open-day="openDay" />
   </template>
+
+  <Modal v-if="sizes" :title="`Batch sizes, ${fmtMonth(month!)}`" wide @close="sizes = null">
+    <form @submit.prevent="saveSizes">
+      <ErrorBox :error="sizeError" />
+      <p class="mb-4 text-[13px] text-ink-2">How many kg one batch of each blend counts as: green coffee going in and roasted coffee coming out. Used for every day and total of {{ fmtMonth(month!) }}, and copied into each new month.</p>
+      <div class="overflow-x-auto">
+        <table class="table min-w-[520px] text-[13px]">
+          <thead><tr><th>Blend</th><th class="w-32 num">Green kg</th><th class="w-32 num">Roasted kg</th><th class="w-20 num">Loss</th></tr></thead>
+          <tbody>
+            <tr v-for="z in sizes" :key="z.letter">
+              <td>{{ z.label }}</td>
+              <td class="py-1.5"><input v-model="z.green" class="input h-8 text-right tabular-nums" type="number" min="0" step="any" inputmode="decimal" required :aria-label="`Green kg per batch of ${z.label}`" /></td>
+              <td class="py-1.5"><input v-model="z.roasted" class="input h-8 text-right tabular-nums" type="number" min="0" step="any" inputmode="decimal" required :aria-label="`Roasted kg per batch of ${z.label}`" /></td>
+              <td class="num text-ink-3 tabular-nums">{{ loss(z) }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="sticky bottom-0 -mx-5 -mb-5 mt-5 flex justify-end gap-2 border-t border-line bg-card px-5 py-4">
+        <button type="button" class="btn btn-quiet" @click="sizes = null">Cancel</button>
+        <button class="btn" :disabled="sizeBusy">{{ sizeBusy ? 'Saving…' : 'Save batch sizes' }}</button>
+      </div>
+    </form>
+  </Modal>
 
   <Modal v-if="machines" title="Machines" wide @close="machines = null">
     <form @submit.prevent="saveMachines">

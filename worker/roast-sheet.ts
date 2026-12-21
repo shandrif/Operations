@@ -1,7 +1,7 @@
 // Reads a month's PRODUCTION UPDATES sheet into what the screens show: the columns (blends, REJECTION, IN KG
 // ROASTED, GREEN, NOTE), the day rows, the totals table (TOTAL BATCHES, TOTAL ROASTED, TOTAL GREEN, %) and the
 // totals below it (espresso, drip, ALL ROASTED ...). Every figure comes from the sheet's own cells and formulas.
-import { addr, dayRows, parseAddr, type Cell, type SheetData, type Val } from './sheet';
+import { addr, cellInput, dayRows, parseAddr, type Cell, type SheetData, type Val } from './sheet';
 
 export type ColKind = 'blend' | 'rejection' | 'roasted' | 'green' | 'note';
 export interface SheetCol { col: number; letter: string; label: string; kind: ColKind }
@@ -102,4 +102,60 @@ export function valueOf(data: SheetData, values: Map<string, Val>, a: string): V
   if (!c) return null;
   if (c.f != null) return values.get(a) ?? null;
   return c.v ?? null;
+}
+
+// ---------- batch sizes ----------
+// The sheet turns batches into kg by multiplying each blend by a fixed kg per batch (green going in, roasted coming
+// out), typed into its formulas. These read those numbers and write one size per blend back into every formula.
+export interface BatchSize { letter: string; label: string; green: number | null; roasted: number | null }
+
+const tableRow = (L: Layout, re: RegExp) => L.table.find((t) => re.test(t.label))?.row;
+function factor(f: string | undefined, cell: string): number | null {
+  const m = f ? new RegExp(`(?:^|[^A-Z$])\\$?${cell.replace(/\d+$/, '')}\\$?${cell.replace(/^[A-Z]+/, '')}\\*([\\d.]+)(?![\\d.])`, 'i').exec(f.replace(/\s/g, '')) : null;
+  return m ? Number(m[1]) : null;
+}
+// The size most day rows use, else the one in the totals row.
+function sizeOf(data: SheetData, L: Layout, letter: string, kind: 'green' | 'roasted'): number | null {
+  const col = L.cols.find((c) => c.kind === kind);
+  const counts = new Map<number, number>();
+  if (col)
+    for (const d of L.days) {
+      const n = factor(data.cells[`${col.letter}${d.row}`]?.f, `${letter}${d.row}`);
+      if (n != null) counts.set(n, (counts.get(n) ?? 0) + 1);
+    }
+  const best = [...counts].sort((a, b) => b[1] - a[1])[0];
+  if (best) return best[0];
+  const total = tableRow(L, kind === 'green' ? /GREEN/i : /ROASTED/i);
+  const batches = tableRow(L, /BATCH/i);
+  return total && batches ? factor(data.cells[`${letter}${total}`]?.f, `${letter}${batches}`) : null;
+}
+export function batchSizes(data: SheetData, L: Layout): BatchSize[] {
+  return L.cols
+    .filter((c) => c.kind === 'blend')
+    .map((c) => ({ letter: c.letter, label: c.label, green: sizeOf(data, L, c.letter, 'green'), roasted: sizeOf(data, L, c.letter, 'roasted') }));
+}
+// The cell changes that make every day row and the TOTAL ROASTED / TOTAL GREEN rows use these sizes.
+export function batchSizeChanges(data: SheetData, L: Layout, sizes: { letter: string; green: number; roasted: number }[]) {
+  const changes: { cell: string; from: string; to: string }[] = [];
+  const set = (cell: string, f: string) => {
+    const from = cellInput(data.cells[cell]);
+    if (from.replace(/\s/g, '') !== `=${f}`) changes.push({ cell, from, to: `=${f}` });
+  };
+  const roastedCol = L.cols.find((c) => c.kind === 'roasted');
+  const greenCol = L.cols.find((c) => c.kind === 'green');
+  const rejection = L.cols.find((c) => c.kind === 'rejection');
+  for (const d of L.days) {
+    if (roastedCol) set(`${roastedCol.letter}${d.row}`, sizes.map((x) => `${x.letter}${d.row}*${x.roasted}`).join('+'));
+    if (greenCol)
+      set(`${greenCol.letter}${d.row}`, [...sizes.map((x) => `${x.letter}${d.row}*${x.green}`), ...(rejection ? [`${rejection.letter}${d.row}`] : [])].join('+'));
+  }
+  const batches = tableRow(L, /BATCH/i);
+  const totalRoasted = tableRow(L, /ROASTED/i);
+  const totalGreen = tableRow(L, /GREEN/i);
+  if (batches)
+    for (const x of sizes) {
+      if (totalRoasted) set(`${x.letter}${totalRoasted}`, `${x.letter}${batches}*${x.roasted}`);
+      if (totalGreen) set(`${x.letter}${totalGreen}`, `${x.letter}${batches}*${x.green}`);
+    }
+  return changes;
 }

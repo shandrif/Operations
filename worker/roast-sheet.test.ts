@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { evaluate, type SheetData } from './sheet';
-import { readLayout, showNum, valueOf } from './roast-sheet';
+import { batchSizeChanges, batchSizes, readLayout, showNum, valueOf } from './roast-sheet';
 
 // A small sheet shaped like the PRODUCTION UPDATES months.
 const sheet: SheetData = {
@@ -56,5 +56,37 @@ describe('readLayout', () => {
   });
   it('has no layout without dates', () => {
     expect(readLayout({ ...sheet, cells: { B1: { v: 'x' } } })).toBeNull();
+  });
+});
+
+describe('batch sizes', () => {
+  const L = readLayout(sheet)!;
+  it('reads each blend\'s kg per batch from the day rows', () => {
+    expect(batchSizes(sheet, L)).toEqual([
+      { letter: 'C', label: 'ESPRESSO P25', green: 20, roasted: 16 },
+      { letter: 'D', label: 'Drip Ethiopia', green: 50, roasted: 42 },
+    ]);
+  });
+  it('falls back to the totals rows for a blend the day rows leave out', () => {
+    const cells = { ...sheet.cells, F4: { f: 'C4*16' }, F5: { f: 'C5*16' } };
+    expect(batchSizes({ ...sheet, cells }, L)[1]).toEqual({ letter: 'D', label: 'Drip Ethiopia', green: 50, roasted: 34 });
+  });
+  it('writes one size per blend into every day row and the totals', () => {
+    const changes = batchSizeChanges(sheet, L, [
+      { letter: 'C', green: 20, roasted: 16 },
+      { letter: 'D', green: 48, roasted: 40 },
+    ]);
+    expect(changes).toEqual([
+      { cell: 'F4', from: '=C4*16+D4*42', to: '=C4*16+D4*40' },
+      { cell: 'G4', from: '=C4*20+D4*50+E4', to: '=C4*20+D4*48+E4' },
+      { cell: 'F5', from: '=C5*16+D5*42', to: '=C5*16+D5*40' },
+      { cell: 'G5', from: '=C5*20+D5*50+E5', to: '=C5*20+D5*48+E5' },
+      { cell: 'D7', from: '=D6*34', to: '=D6*40' },
+    ]);
+    const after = { ...sheet, cells: { ...sheet.cells } };
+    for (const c of changes) after.cells[c.cell] = { f: c.to.slice(1) };
+    const v = evaluate(after.cells);
+    expect(v.get('F4')).toBe(10 * 16 + 2 * 40);
+    expect(v.get('G4')).toBe(10 * 20 + 2 * 48 + 5);
   });
 });
