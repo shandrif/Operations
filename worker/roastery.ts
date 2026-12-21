@@ -961,7 +961,7 @@ const jobBody = (b: Record<string, unknown>) => {
   if (started && started > now) fail(400, 'Started is in the future.');
   if (ended && ended > now) fail(400, 'Ended is in the future.');
   if (ended && !started) fail(400, 'Fill in when the job started.');
-  if (started && ended && ended <= started) fail(400, 'Ended must be after it started.');
+  if (started && ended && ended < started) fail(400, 'Ended is before it started.'); // the same minute is a quick job
   return {
     machine: str(b.machine, 'Machine', 80),
     job: str(b.job, 'Job', 200),

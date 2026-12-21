@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Maintenance: planned jobs with when they started and ended, and each time a machine was down.
-import { computed, onBeforeUnmount, ref } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { Pencil, Plus } from 'lucide-vue-next';
 import { api } from '@/api';
 import { useLoad } from '@/load';
@@ -100,7 +100,11 @@ function openJob(j?: MaintJob, stamp?: 'start' | 'end') {
 }
 const formTook = computed(() => {
   const f = jobForm.value;
-  return f && f.started_at && f.ended_at && f.ended_at > f.started_at ? duration(f.started_at, f.ended_at) : null;
+  return f && f.started_at && f.ended_at && f.ended_at >= f.started_at ? duration(f.started_at, f.ended_at) : null;
+});
+// A job not started has not ended either: clearing Started clears Ended, which is locked until a start is filled in.
+watch(() => jobForm.value?.started_at, (s) => {
+  if (jobForm.value && !s) jobForm.value.ended_at = '';
 });
 function saveJob() {
   const f = jobForm.value!;
