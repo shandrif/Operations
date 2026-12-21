@@ -256,6 +256,11 @@ export function readInput(text: string, isDateCell: boolean): Omit<Cell, 's'> | 
   if (t.startsWith('=')) {
     const f = t.slice(1).trim();
     parseFormula(f);
+    // Every cell a typed formula points at must be inside the sheet, so a huge range can't freeze the page.
+    for (const m of f.toUpperCase().matchAll(/\$?([A-Z]+)\$?(\d+)/g)) {
+      const p = parseAddr(m[1] + m[2]);
+      if (!p || p.col > MAX_COL || p.row > MAX_ROW) throw new FormulaError(`${m[1]}${m[2]} is outside the sheet`);
+    }
     return { f };
   }
   if (/^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(t)) return { v: Number(t) };

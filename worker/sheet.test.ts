@@ -56,6 +56,11 @@ describe('parseFormula', () => {
 });
 
 describe('readInput', () => {
+  it('refuses formulas that reach outside the sheet', () => {
+    expect(() => readInput('=SUM(A1:ZZZ999999)', false)).toThrow(FormulaError);
+    expect(() => readInput('=A1+B201', false)).toThrow(FormulaError);
+    expect(readInput('=SUM(C4:BH200)', false)).toEqual({ f: 'SUM(C4:BH200)' });
+  });
   it('reads numbers, formulas, text and dates', () => {
     expect(readInput(' 12 ', false)).toEqual({ v: 12 });
     expect(readInput('=C4*16', false)).toEqual({ f: 'C4*16' });

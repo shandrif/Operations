@@ -30,7 +30,7 @@ function reset() {
   draft.value = day.value ? Object.fromEntries(inputs.value.map((c) => [at(c), stored(at(c))])) : {};
 }
 watch([() => props.data, day], reset, { immediate: true });
-const changed = computed(() => Object.entries(draft.value).filter(([a, v]) => String(v ?? '').trim() !== stored(a)));
+const changed = computed(() => Object.entries(draft.value).filter(([a, v]) => String(v ?? '').trim() !== stored(a).trim()));
 const dirty = computed(() => changed.value.length > 0);
 
 // The sheet with what is typed put in, worked out the way Excel does.
@@ -84,11 +84,11 @@ defineExpose({ dirty });
 
 <template>
   <div class="mb-4 flex flex-wrap items-center gap-2">
-    <button class="btn btn-quiet btn-icon btn-sm" :disabled="index <= 0" aria-label="Day before" @click="go(index - 1)"><ChevronLeft :size="16" :stroke-width="1.5" /></button>
-    <select class="input h-8 w-auto text-[13px]" :value="date" aria-label="Day" @change="go(layout.days.findIndex((d) => d.date === ($event.target as HTMLSelectElement).value)); ($event.target as HTMLSelectElement).value = date">
+    <button class="btn btn-quiet btn-icon btn-sm" :disabled="busy || index <= 0" aria-label="Day before" @click="go(index - 1)"><ChevronLeft :size="16" :stroke-width="1.5" /></button>
+    <select class="input h-8 w-auto text-[13px]" :disabled="busy" :value="date" aria-label="Day" @change="go(layout.days.findIndex((d) => d.date === ($event.target as HTMLSelectElement).value)); ($event.target as HTMLSelectElement).value = date">
       <option v-for="d in layout.days" :key="d.date" :value="d.date">{{ label(d.date) }}</option>
     </select>
-    <button class="btn btn-quiet btn-icon btn-sm" :disabled="index < 0 || index >= layout.days.length - 1" aria-label="Day after" @click="go(index + 1)"><ChevronRight :size="16" :stroke-width="1.5" /></button>
+    <button class="btn btn-quiet btn-icon btn-sm" :disabled="busy || index < 0 || index >= layout.days.length - 1" aria-label="Day after" @click="go(index + 1)"><ChevronRight :size="16" :stroke-width="1.5" /></button>
   </div>
 
   <p v-if="!day" class="card card-pad text-ink-3">This month's sheet has no row for that day.</p>
@@ -100,6 +100,7 @@ defineExpose({ dirty });
     <ErrorBox :error="error" />
     <p v-if="done && !dirty" class="notice">{{ done }}</p>
 
+    <fieldset :disabled="busy" class="contents">
     <section class="card overflow-hidden">
       <table class="table text-[13px]">
         <thead><tr><th>Blend</th><th class="num w-40">Batches</th></tr></thead>
@@ -122,6 +123,7 @@ defineExpose({ dirty });
         <input :id="`in-${c.letter}`" v-model="draft[at(c)]" class="input" maxlength="500" placeholder="Optional" />
       </div>
     </section>
+    </fieldset>
 
     <div class="sticky bottom-0 z-10 -mx-1 mt-4 flex items-center justify-end gap-2 bg-page px-1 py-3">
       <span v-if="dirty" class="mr-auto text-[13px] text-ink-2">{{ changed.length }} {{ changed.length === 1 ? 'change' : 'changes' }} not saved</span>
