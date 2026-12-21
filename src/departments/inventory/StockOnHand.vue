@@ -2,45 +2,64 @@
 import { computed, ref, watch } from 'vue';
 import { Search } from 'lucide-vue-next';
 import { fmt } from '@/format';
-import ErrorBox from '@/components/ErrorBox.vue';
 import Modal from '@/components/Modal.vue';
 import StatCard from '@/components/StatCard.vue';
-import { CATEGORIES, SUB_CLASS_LABEL, WAREHOUSES, subClass, type SubClass } from '../../../worker/inventory-calc';
-import StockBar from './StockBar.vue';
-import { englishName, useStock, type StockData } from './stock';
+import { openItem, useEngine } from './engine';
+import { en, itemName } from './engine/labels';
 
-type L = StockData['lines'][number];
-type NU = Exclude<SubClass, 'main'>;
+// Usable stock by item, from the latest On Hand upload: every line the engine has (active, awaiting a decision,
+// discontinued), with stock that is not usable by class.
+type NU = 'def' | 'exp' | 'stg' | 'slow';
 const NU_ORDER: NU[] = ['def', 'exp', 'stg', 'slow'];
 const NU_SHORT: Record<NU, string> = { def: 'defective', exp: 'expired', stg: 'stage', slow: 'slow / held' };
+const SUB_CLASS_LABEL: Record<NU, string> = { def: 'Defective', exp: 'Expired', slow: 'Slow / held', stg: 'Stage (staged for shipping)' };
+interface L { w: string; i: string; n: string; u: string; cat: string; st: number; nu: (Partial<Record<NU, number>> & { subs?: Record<string, number> }) | null; k: 'act' | 'hold' | 'disc' }
 
-const { data, error } = useStock(true);
+const { engine, version } = useEngine();
+const lines = computed<L[]>(() => {
+  version.value;
+  const E = engine.value;
+  if (!E) return [];
+  const tag = (k: L['k']) => (l: any) => ({ ...l, k });
+  return [...E.LINES.map(tag('act')), ...E.HOLDL.map(tag('hold')), ...E.DISCL.map(tag('disc'))];
+});
+const WAREHOUSES = computed<string[]>(() => (version.value, engine.value ? engine.value.WH : []));
+const CATEGORIES = computed<Record<string, string>>(() => {
+  version.value;
+  const E = engine.value;
+  return E ? Object.fromEntries(Object.entries(E.CATN).map(([k, v]) => [k, en(v)])) : {};
+});
+const data = computed(() => (engine.value && lines.value.length ? true : null));
 
 const q = ref('');
-const wh = ref('');
+// The warehouse comes from the top bar (the artifact's warehouse scope).
+const wh = computed<string>(() => (version.value, engine.value?.WHF ?? ''));
 const cat = ref('');
 const hideZero = ref(true);
 const shown = ref(150);
 watch([q, wh, cat, hideZero], () => (shown.value = 150));
 
 const cats = computed(() => {
-  const s = new Set((data.value?.lines ?? []).map((l) => l.cat));
-  return Object.keys(CATEGORIES).filter((c) => s.has(c)).concat([...s].filter((c) => !CATEGORIES[c]).sort());
+  const s = new Set(lines.value.map((l) => l.cat));
+  return Object.keys(CATEGORIES.value).filter((c) => s.has(c)).concat([...s].filter((c) => !CATEGORIES.value[c]).sort());
 });
 
-interface Item { i: string; n: string; u: string; cat: string; st: number; nu: Partial<Record<NU, number>>; nuTotal: number; lines: L[]; where: number }
+interface Item { i: string; n: string; u: string; cat: string; st: number; nu: Partial<Record<NU, number>>; nuTotal: number; lines: L[]; where: number; k: L['k'] }
 
 const items = computed<Item[]>(() => {
   const needle = q.value.trim().toLowerCase();
   const m = new Map<string, Item>();
-  for (const l of data.value?.lines ?? []) {
+  const E = engine.value;
+  for (const l of lines.value) {
     if (wh.value && l.w !== wh.value) continue;
     if (cat.value && l.cat !== cat.value) continue;
     if (needle && !l.i.toLowerCase().includes(needle) && !l.n.toLowerCase().includes(needle)) continue;
-    const it = m.get(l.i) ?? { i: l.i, n: englishName(l.n), u: l.u, cat: l.cat, st: 0, nu: {}, nuTotal: 0, lines: [], where: 0 };
-    it.st += l.st;
-    if (l.st > 0) it.where++;
-    for (const [k, v] of Object.entries(l.nu ?? {}) as [NU, number][]) {
+    const it: Item = m.get(l.i) ?? { i: l.i, n: itemName(E, l.n), u: l.u, cat: l.cat, st: 0, nu: {}, nuTotal: 0, lines: [], where: 0, k: l.k };
+    it.st += +l.st || 0;
+    if (+l.st > 0) it.where++;
+    for (const k of NU_ORDER) {
+      const v = +(l.nu?.[k] ?? 0);
+      if (!v) continue;
       it.nu[k] = (it.nu[k] ?? 0) + v;
       it.nuTotal += v;
     }
@@ -65,25 +84,30 @@ const nuText = (nu: Item['nu']) =>
 // ---------- item detail ----------
 const open = ref<Item | null>(null);
 const detail = computed(() => {
+  version.value;
   const it = open.value;
-  if (!it || !data.value) return [];
-  // All warehouses, whatever the filter, so the team sees the whole item.
-  return data.value.lines
+  const E = engine.value;
+  if (!it || !E) return [];
+  // Subinventories from the On Hand upload; all warehouses, whatever the filter, so the team sees the whole item.
+  const oh = new Map<string, any>(((E.store.up?.oh?.rows ?? []) as any[]).filter((r) => r[1] === it.i).map((r) => [r[0], r]));
+  return lines.value
     .filter((l) => l.i === it.i)
-    .sort((a, b) => WAREHOUSES.indexOf(a.w as never) - WAREHOUSES.indexOf(b.w as never))
-    .map((l) => ({
-      ...l,
-      subs: Object.entries(l.subs ?? {})
-        .map(([sub, qty]) => ({ sub: sub || 'No subinventory', qty, cls: subClass(l.w, sub, l.i, { name: l.n, mug: l.mug }) }))
-        .sort((a, b) => a.sub.localeCompare(b.sub)),
-    }));
+    .sort((a, b) => WAREHOUSES.value.indexOf(a.w) - WAREHOUSES.value.indexOf(b.w))
+    .map((l) => {
+      const r = oh.get(l.w);
+      const subs: Record<string, number> = { ...(r?.[2] ? { '': r[2] } : {}), ...(r?.[5] ?? {}) };
+      return {
+        ...l,
+        subs: Object.entries(subs)
+          .map(([sub, qty]) => ({ sub: sub || 'No subinventory', qty: +qty, cls: E.subClass(l.w, sub, l.i) as NU | 'main' }))
+          .sort((a, b) => a.sub.localeCompare(b.sub)),
+      };
+    });
 });
 const detailTotal = computed(() => detail.value.reduce((s, l) => s + l.st, 0));
 </script>
 
 <template>
-  <ErrorBox :error="error" />
-  <StockBar />
 
   <div class="mb-6 grid gap-4 sm:grid-cols-3">
     <StatCard label="Items in stock" :value="data ? stats.inStock : null" detail="Usable stock above zero" />
@@ -98,11 +122,6 @@ const detailTotal = computed(() => detail.value.reduce((s, l) => s + l.st, 0));
         <Search :size="16" :stroke-width="1.5" class="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-3" />
         <input v-model="q" class="input pl-9" type="search" placeholder="Search code or name" />
       </label>
-      <label class="sr-only" for="inv-wh">Warehouse</label>
-      <select id="inv-wh" v-model="wh" class="input w-auto min-w-[180px]">
-        <option value="">All warehouses</option>
-        <option v-for="w in WAREHOUSES" :key="w" :value="w">{{ w }}</option>
-      </select>
       <label class="sr-only" for="inv-cat">Category</label>
       <select id="inv-cat" v-model="cat" class="input w-auto min-w-[180px]">
         <option value="">All categories</option>
@@ -121,6 +140,7 @@ const detailTotal = computed(() => detail.value.reduce((s, l) => s + l.st, 0));
             <th class="hidden md:table-cell">Unit</th>
             <th>Not usable</th>
             <th v-if="!wh" class="num hidden md:table-cell">Warehouses</th>
+            <th class="hidden lg:table-cell">State</th>
           </tr>
         </thead>
         <tbody>
@@ -133,9 +153,10 @@ const detailTotal = computed(() => detail.value.reduce((s, l) => s + l.st, 0));
             <td class="hidden text-[13px] text-ink-3 md:table-cell">{{ it.u }}</td>
             <td class="text-[13px] whitespace-nowrap text-ink-2">{{ nuText(it.nu) }}</td>
             <td v-if="!wh" class="num hidden text-ink-2 md:table-cell">{{ it.where || '' }}</td>
+            <td class="hidden text-[13px] text-ink-3 lg:table-cell">{{ it.k === 'hold' ? 'Awaiting a decision (idle)' : it.k === 'disc' ? 'Discontinued' : '' }}</td>
           </tr>
           <tr v-if="data && !visible.length">
-            <td colspan="6" class="py-8 text-center text-ink-3">No items match</td>
+            <td colspan="7" class="py-8 text-center text-ink-3">No items match</td>
           </tr>
         </tbody>
       </table>
@@ -147,7 +168,10 @@ const detailTotal = computed(() => detail.value.reduce((s, l) => s + l.st, 0));
   </div>
 
   <Modal v-if="open" :title="open.n" wide @close="open = null">
-    <p class="mb-4 text-[13px] text-ink-3"><span class="code">{{ open.i }}</span> · {{ CATEGORIES[open.cat] ?? open.cat }} · {{ open.u }}</p>
+    <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
+      <p class="text-[13px] text-ink-3"><span class="code">{{ open.i }}</span> · {{ CATEGORIES[open.cat] ?? open.cat }} · {{ open.u }}</p>
+      <button v-if="open.k === 'act'" class="btn btn-quiet btn-sm" @click="openItem(open.i); open = null">Open item card</button>
+    </div>
     <table class="table">
       <thead>
         <tr><th>Warehouse</th><th>Subinventory</th><th class="num">Quantity</th></tr>
