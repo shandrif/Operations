@@ -47,21 +47,39 @@ const badge = (r: GreenSample['result']) => (r === 'approved' ? 'badge badge-goo
 const busy = ref(false);
 const formError = ref<string | null>(null);
 
-// ---------- add or edit one sample ----------
+// ---------- add or edit one sample, in its own row ----------
+// One row is open at a time. id 0 is a new sample, shown at the top of the table.
 interface Form { id: number; origin: string; supplier: string; lot: string; process: string; grade: string; received_date: string; bean_status: string; result: GreenSample['result']; cupping_score: string | number; qty_g: string | number; note: string; max: string }
 const form = ref<Form | null>(null);
-function openSample(s?: GreenSample, focusScore = false) {
-  formError.value = null;
+const rowError = ref<string | null>(null);
+let opened = '';
+const changed = () => !!form.value && JSON.stringify(form.value) !== opened;
+function openSample(s?: GreenSample, focus = 'eo') {
+  if (form.value && form.value.id === (s?.id ?? 0)) return;
+  if (changed() && !confirm('Discard the changes to the sample you are editing?')) return;
+  rowError.value = null;
+  done.value = null;
   const max = todayLocal();
   form.value = s
     ? { id: s.id, origin: s.origin, supplier: s.supplier, lot: s.lot, process: s.process, grade: s.grade, received_date: s.received_date ?? '', bean_status: s.bean_status, result: s.result, cupping_score: s.cupping_score ?? '', qty_g: s.qty_g ?? '', note: s.note, max }
     : { id: 0, origin: '', supplier: '', lot: '', process: '', grade: '', received_date: max, bean_status: '', result: 'pending', cupping_score: '', qty_g: '', note: '', max };
-  if (focusScore) nextTick(() => document.getElementById('sc')?.focus());
+  opened = JSON.stringify(form.value);
+  nextTick(() => document.getElementById(focus)?.focus());
+}
+function cancelSample() {
+  if (changed() && !confirm('Discard your changes?')) return;
+  form.value = null;
+  rowError.value = null;
 }
 async function saveSample() {
   const f = form.value!;
+  if (!f.origin.trim()) {
+    rowError.value = 'Fill in the origin and name.';
+    document.getElementById('eo')?.focus();
+    return;
+  }
   busy.value = true;
-  formError.value = null;
+  rowError.value = null;
   try {
     const body = { origin: f.origin, supplier: f.supplier, lot: f.lot, process: f.process, grade: f.grade, received_date: f.received_date || null, bean_status: f.bean_status, result: f.result, cupping_score: f.cupping_score === '' ? null : Number(f.cupping_score), qty_g: f.qty_g === '' ? null : Number(f.qty_g), note: f.note };
     if (f.id) await api(`/roastery/samples/${f.id}`, { method: 'PATCH', body });
@@ -69,22 +87,29 @@ async function saveSample() {
     form.value = null;
     await reload();
   } catch (e) {
-    formError.value = (e as Error).message;
+    rowError.value = (e as Error).message;
   } finally {
     busy.value = false;
+  }
+}
+function onKey(e: KeyboardEvent) {
+  if (e.key === 'Escape') cancelSample();
+  else if (e.key === 'Enter' && (e.target as HTMLElement).tagName === 'INPUT' && !busy.value) {
+    e.preventDefault();
+    saveSample();
   }
 }
 async function removeSample() {
   const f = form.value!;
   if (!confirm(`Delete the sample ${f.origin}?`)) return;
   busy.value = true;
-  formError.value = null;
+  rowError.value = null;
   try {
     await api(`/roastery/samples/${f.id}`, { method: 'DELETE' });
     form.value = null;
     await reload();
   } catch (e) {
-    formError.value = (e as Error).message;
+    rowError.value = (e as Error).message;
   } finally {
     busy.value = false;
   }
@@ -172,7 +197,76 @@ async function importRows() {
           <tr><th>Received</th><th>Sample</th><th>Supplier</th><th>Process</th><th>Grade</th><th class="num">Qty</th><th class="num">Cupping score</th><th>Result</th><th class="w-10"><span class="sr-only">Edit</span></th></tr>
         </thead>
         <tbody>
-          <tr v-for="s in shown" :key="s.id">
+          <template v-if="form && form.id === 0">
+          <tr class="bg-raised/60 align-top [&>td]:h-auto [&>td]:py-2 [&>td]:align-top" @keydown="onKey">
+            <td><input id="ed" v-model="form.received_date" class="input h-8 w-[128px] px-2 text-[13px]" type="date" :max="form.max" aria-label="Received" /></td>
+            <td class="min-w-[200px] space-y-1.5">
+              <input id="eo" v-model="form.origin" class="input h-8 px-2 text-[13px]" maxlength="120" placeholder="Origin and name" aria-label="Origin and name" />
+              <div class="flex gap-1.5">
+                <input v-model="form.lot" class="input h-8 px-2 text-[13px]" maxlength="80" placeholder="Lot" aria-label="Lot" />
+                <input v-model="form.bean_status" class="input h-8 px-2 text-[13px]" maxlength="40" placeholder="Bean status" aria-label="Bean status" />
+              </div>
+              <input v-model="form.note" class="input h-8 px-2 text-[13px]" maxlength="500" placeholder="Note" aria-label="Note" />
+            </td>
+            <td><input v-model="form.supplier" class="input h-8 min-w-[80px] px-2 text-[13px]" maxlength="80" aria-label="Supplier" /></td>
+            <td><input v-model="form.process" class="input h-8 min-w-[80px] px-2 text-[13px]" maxlength="80" placeholder="Natural…" aria-label="Process" /></td>
+            <td><input v-model="form.grade" class="input h-8 w-16 px-2 text-[13px]" maxlength="40" placeholder="G1" aria-label="Grade" /></td>
+            <td><input v-model="form.qty_g" class="input h-8 w-[72px] px-2 text-right text-[13px] tabular-nums" type="number" min="0" max="1000" step="any" inputmode="decimal" placeholder="g" aria-label="Qty in grams, 0 to 1,000" /></td>
+            <td><input id="esc" v-model="form.cupping_score" class="input h-8 w-[72px] px-2 text-right text-[13px] tabular-nums" type="number" min="0" max="100" step="any" inputmode="decimal" placeholder="/100" aria-label="Cupping score out of 100" /></td>
+            <td>
+              <select v-model="form.result" class="input h-8 w-[116px] px-2 text-[13px]" aria-label="Result">
+                <option v-for="(label, key) in RESULT_LABEL" :key="key" :value="key">{{ label }}</option>
+              </select>
+            </td>
+            <td />
+          </tr>
+          <tr class="bg-raised/60" @keydown="onKey">
+            <td colspan="9" class="h-auto pt-0 pb-3">
+              <div class="flex flex-wrap items-center gap-2">
+                <button class="btn btn-sm" :disabled="busy" @click="saveSample">{{ busy ? 'Saving…' : 'Save' }}</button>
+                <button class="btn btn-quiet btn-sm" :disabled="busy" @click="cancelSample">Cancel</button>
+                <button v-if="form.id" class="btn btn-quiet btn-sm border-0 text-bad" :disabled="busy" @click="removeSample">Delete</button>
+                <p v-if="rowError" class="ml-2 text-bad" role="alert">{{ rowError }}</p>
+              </div>
+            </td>
+          </tr>
+          </template>
+          <template v-for="s in shown" :key="s.id">
+          <template v-if="form && form.id === s.id">
+          <tr class="bg-raised/60 align-top [&>td]:h-auto [&>td]:py-2 [&>td]:align-top" @keydown="onKey">
+            <td><input id="ed" v-model="form.received_date" class="input h-8 w-[128px] px-2 text-[13px]" type="date" :max="form.max" aria-label="Received" /></td>
+            <td class="min-w-[200px] space-y-1.5">
+              <input id="eo" v-model="form.origin" class="input h-8 px-2 text-[13px]" maxlength="120" placeholder="Origin and name" aria-label="Origin and name" />
+              <div class="flex gap-1.5">
+                <input v-model="form.lot" class="input h-8 px-2 text-[13px]" maxlength="80" placeholder="Lot" aria-label="Lot" />
+                <input v-model="form.bean_status" class="input h-8 px-2 text-[13px]" maxlength="40" placeholder="Bean status" aria-label="Bean status" />
+              </div>
+              <input v-model="form.note" class="input h-8 px-2 text-[13px]" maxlength="500" placeholder="Note" aria-label="Note" />
+            </td>
+            <td><input v-model="form.supplier" class="input h-8 min-w-[80px] px-2 text-[13px]" maxlength="80" aria-label="Supplier" /></td>
+            <td><input v-model="form.process" class="input h-8 min-w-[80px] px-2 text-[13px]" maxlength="80" placeholder="Natural…" aria-label="Process" /></td>
+            <td><input v-model="form.grade" class="input h-8 w-16 px-2 text-[13px]" maxlength="40" placeholder="G1" aria-label="Grade" /></td>
+            <td><input v-model="form.qty_g" class="input h-8 w-[72px] px-2 text-right text-[13px] tabular-nums" type="number" min="0" max="1000" step="any" inputmode="decimal" placeholder="g" aria-label="Qty in grams, 0 to 1,000" /></td>
+            <td><input id="esc" v-model="form.cupping_score" class="input h-8 w-[72px] px-2 text-right text-[13px] tabular-nums" type="number" min="0" max="100" step="any" inputmode="decimal" placeholder="/100" aria-label="Cupping score out of 100" /></td>
+            <td>
+              <select v-model="form.result" class="input h-8 w-[116px] px-2 text-[13px]" aria-label="Result">
+                <option v-for="(label, key) in RESULT_LABEL" :key="key" :value="key">{{ label }}</option>
+              </select>
+            </td>
+            <td />
+          </tr>
+          <tr class="bg-raised/60" @keydown="onKey">
+            <td colspan="9" class="h-auto pt-0 pb-3">
+              <div class="flex flex-wrap items-center gap-2">
+                <button class="btn btn-sm" :disabled="busy" @click="saveSample">{{ busy ? 'Saving…' : 'Save' }}</button>
+                <button class="btn btn-quiet btn-sm" :disabled="busy" @click="cancelSample">Cancel</button>
+                <button v-if="form.id" class="btn btn-quiet btn-sm border-0 text-bad" :disabled="busy" @click="removeSample">Delete</button>
+                <p v-if="rowError" class="ml-2 text-bad" role="alert">{{ rowError }}</p>
+              </div>
+            </td>
+          </tr>
+          </template>
+          <tr v-else>
             <td class="whitespace-nowrap text-ink-2">{{ s.received_date ? fmtDate(s.received_date) : '—' }}</td>
             <td class="whitespace-normal">
               <span class="text-sm">{{ s.origin }}</span>
@@ -185,58 +279,19 @@ async function importRows() {
             <td class="num text-ink-2">{{ s.qty_g != null ? `${fmt(s.qty_g, s.qty_g % 1 ? 1 : 0)} g` : '—' }}</td>
             <td class="num">
               <span v-if="s.cupping_score != null" class="text-sm font-medium">{{ score(s.cupping_score) }}</span>
-              <button v-else class="btn btn-quiet btn-sm" @click="openSample(s, true)">Add score</button>
+              <button v-else class="btn btn-quiet btn-sm" @click="openSample(s, 'esc')">Add score</button>
             </td>
             <td><span :class="badge(s.result)">{{ RESULT_LABEL[s.result] }}</span></td>
             <td><button class="btn btn-quiet btn-icon btn-sm border-0" :aria-label="`Edit ${s.origin}`" @click="openSample(s)"><Pencil :size="16" :stroke-width="1.5" /></button></td>
           </tr>
-          <tr v-if="!shown.length">
+          </template>
+          <tr v-if="!shown.length && !(form && !form.id)">
             <td colspan="9" class="text-ink-3">{{ samples.length ? 'No samples match' : 'No samples yet. Add one, or upload the sample report sheet.' }}</td>
           </tr>
         </tbody>
       </table>
     </section>
   </template>
-
-  <Modal v-if="form" :title="form.id ? 'Edit sample' : 'Add sample'" @close="form = null">
-    <form @submit.prevent="saveSample">
-      <ErrorBox :error="formError" />
-      <div class="field"><label class="label" for="so">Origin and name</label><input id="so" v-model="form.origin" class="input" required maxlength="120" placeholder="For example Ethiopia Guji Hambella" /></div>
-      <div class="grid grid-cols-2 gap-x-3">
-        <div class="field"><label class="label" for="ss">Supplier</label><input id="ss" v-model="form.supplier" class="input" maxlength="80" /></div>
-        <div class="field"><label class="label" for="sl">Lot</label><input id="sl" v-model="form.lot" class="input" maxlength="80" /></div>
-        <div class="field"><label class="label" for="sp">Process</label><input id="sp" v-model="form.process" class="input" maxlength="80" placeholder="Natural, washed…" /></div>
-        <div class="field"><label class="label" for="sg">Grade</label><input id="sg" v-model="form.grade" class="input" maxlength="40" placeholder="G1, G2…" /></div>
-        <div class="field"><label class="label" for="sd">Received</label><input id="sd" v-model="form.received_date" class="input" type="date" :max="form.max" /></div>
-        <div class="field"><label class="label" for="sb">Bean status</label><input id="sb" v-model="form.bean_status" class="input" maxlength="40" placeholder="Roasted" /></div>
-      </div>
-      <div class="grid grid-cols-2 gap-x-3">
-        <div class="field">
-          <label class="label" for="sc">Cupping score</label>
-          <input id="sc" v-model="form.cupping_score" class="input tabular-nums" type="number" min="0" max="100" step="any" inputmode="decimal" placeholder="Out of 100" />
-        </div>
-        <div class="field">
-          <label class="label" for="sq">Qty (g)</label>
-          <input id="sq" v-model="form.qty_g" class="input tabular-nums" type="number" min="0" max="1000" step="any" inputmode="decimal" placeholder="0 to 1,000" />
-        </div>
-      </div>
-      <div class="field">
-        <span class="label">Result</span>
-        <div class="grid grid-cols-3 rounded-[10px] border border-line-strong bg-card p-0.5" role="group" aria-label="Result">
-          <button v-for="(label, key) in RESULT_LABEL" :key="key" type="button" class="h-8 rounded-lg px-2 text-[13px] whitespace-nowrap transition-colors" :class="form.result === key ? 'bg-ink text-white' : 'text-ink-2 hover:bg-raised'" @click="form.result = key">{{ label }}</button>
-        </div>
-      </div>
-      <div class="field"><label class="label" for="sn">Note</label><input id="sn" v-model="form.note" class="input" maxlength="500" placeholder="Optional" /></div>
-      <div class="flex items-center justify-between gap-2">
-        <button v-if="form.id" type="button" class="btn btn-quiet text-bad" :disabled="busy" @click="removeSample">Delete</button>
-        <span v-else />
-        <div class="flex gap-2">
-          <button type="button" class="btn btn-quiet" @click="form = null">Cancel</button>
-          <button class="btn" :disabled="busy">{{ busy ? 'Saving…' : 'Save' }}</button>
-        </div>
-      </div>
-    </form>
-  </Modal>
 
   <Modal v-if="uploadOpen" title="Upload sample report" wide @close="uploadOpen = false">
     <ErrorBox :error="formError" />

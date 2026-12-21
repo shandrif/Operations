@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // One day of roasting, like a row of the PRODUCTION UPDATES sheet: batches of each blend, the rejection and a note.
 // Kg comes from each blend's kg a batch, which can be changed for the day, as the sheet's formula could.
-import { computed, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { ChevronLeft, ChevronRight } from 'lucide-vue-next';
 import { api } from '@/api';
 import { useLoad } from '@/load';
@@ -108,11 +108,16 @@ function go(d: string) {
 // Reload after blends or roasters change, keeping what was typed on the day.
 async function refresh() {
   const keep = dirty.value ? draft.value : null;
+  const was: Draft | null = keep ? JSON.parse(original) : null;
   await reload();
-  if (keep && draft.value) {
-    for (const [id, l] of Object.entries(keep.lines)) if (draft.value.lines[Number(id)]) draft.value.lines[Number(id)] = l;
-    draft.value.rejection = keep.rejection;
-    draft.value.note = keep.note;
+  await nextTick();
+  if (keep && was && draft.value) {
+    // Only what was typed goes back; untouched blends take their new figures. The loaded updated_at stays with the
+    // typed values, so a save over someone else's newer change is still refused.
+    for (const [id, l] of Object.entries(keep.lines)) if (draft.value.lines[Number(id)] && norm(l) !== norm(was.lines[Number(id)])) draft.value.lines[Number(id)] = l;
+    if (norm(keep.rejection) !== norm(was.rejection)) draft.value.rejection = keep.rejection;
+    if (keep.note !== was.note) draft.value.note = keep.note;
+    draft.value.updated_at = keep.updated_at;
   }
 }
 defineExpose({ dirty, refresh, go });

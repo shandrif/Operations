@@ -726,10 +726,12 @@ r.put('/roast/:date', async (c) => {
   const empty = !lines.length && rejection_kg == null && !note;
   const res = await c.env.DB.batch([
     c.env.DB.prepare(
-      `INSERT INTO roastery_roast_days (date, rejection_kg, note, updated_by, updated_at) VALUES (?, ?, ?, ?, ?)
+      // A save that loaded a day row needs that row to still be there: if someone emptied the day since, it is refused.
+      `INSERT INTO roastery_roast_days (date, rejection_kg, note, updated_by, updated_at)
+       SELECT ?, ?, ?, ?, ? WHERE ? IS NULL OR EXISTS (SELECT 1 FROM roastery_roast_days WHERE date = ?)
        ON CONFLICT(date) DO UPDATE SET rejection_kg = excluded.rejection_kg, note = excluded.note, updated_by = excluded.updated_by, updated_at = excluded.updated_at
        WHERE roastery_roast_days.updated_at IS ?`,
-    ).bind(d, rejection_kg, note, me, token, seen),
+    ).bind(d, rejection_kg, note, me, token, seen, d, seen),
     c.env.DB.prepare(`DELETE FROM roastery_roast_lines WHERE date = ? AND ${mine}`).bind(d, d, token),
     ...lines.map((x) =>
       c.env.DB.prepare(
