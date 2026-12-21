@@ -55,6 +55,7 @@ const rowError = ref<string | null>(null);
 let opened = '';
 const changed = () => !!form.value && JSON.stringify(form.value) !== opened;
 function openSample(s?: GreenSample, focus = 'eo') {
+  if (busy.value) return;
   if (form.value && form.value.id === (s?.id ?? 0)) return;
   if (changed() && !confirm('Discard the changes to the sample you are editing?')) return;
   rowError.value = null;
@@ -67,6 +68,7 @@ function openSample(s?: GreenSample, focus = 'eo') {
   nextTick(() => document.getElementById(focus)?.focus());
 }
 function cancelSample() {
+  if (busy.value) return;
   if (changed() && !confirm('Discard your changes?')) return;
   form.value = null;
   rowError.value = null;
@@ -77,6 +79,15 @@ async function saveSample() {
     rowError.value = 'Fill in the origin and name.';
     document.getElementById('eo')?.focus();
     return;
+  }
+  // A number box holding something it cannot read (like "8e") reads as empty; stop rather than clear the stored value.
+  for (const id of ['ed', 'eq', 'esc']) {
+    const el = document.getElementById(id) as HTMLInputElement | null;
+    if (el && !el.checkValidity()) {
+      rowError.value = el.validationMessage || 'Check this value.';
+      el.focus();
+      return;
+    }
   }
   busy.value = true;
   rowError.value = null;
@@ -211,7 +222,7 @@ async function importRows() {
             <td><input v-model="form.supplier" class="input h-8 min-w-[80px] px-2 text-[13px]" maxlength="80" aria-label="Supplier" /></td>
             <td><input v-model="form.process" class="input h-8 min-w-[80px] px-2 text-[13px]" maxlength="80" placeholder="Natural…" aria-label="Process" /></td>
             <td><input v-model="form.grade" class="input h-8 w-16 px-2 text-[13px]" maxlength="40" placeholder="G1" aria-label="Grade" /></td>
-            <td><input v-model="form.qty_g" class="input h-8 w-[72px] px-2 text-right text-[13px] tabular-nums" type="number" min="0" max="1000" step="any" inputmode="decimal" placeholder="g" aria-label="Qty in grams, 0 to 1,000" /></td>
+            <td><input id="eq" v-model="form.qty_g" class="input h-8 w-[72px] px-2 text-right text-[13px] tabular-nums" type="number" min="0" max="1000" step="any" inputmode="decimal" placeholder="g" aria-label="Qty in grams, 0 to 1,000" /></td>
             <td><input id="esc" v-model="form.cupping_score" class="input h-8 w-[72px] px-2 text-right text-[13px] tabular-nums" type="number" min="0" max="100" step="any" inputmode="decimal" placeholder="/100" aria-label="Cupping score out of 100" /></td>
             <td>
               <select v-model="form.result" class="input h-8 w-[116px] px-2 text-[13px]" aria-label="Result">
@@ -246,7 +257,7 @@ async function importRows() {
             <td><input v-model="form.supplier" class="input h-8 min-w-[80px] px-2 text-[13px]" maxlength="80" aria-label="Supplier" /></td>
             <td><input v-model="form.process" class="input h-8 min-w-[80px] px-2 text-[13px]" maxlength="80" placeholder="Natural…" aria-label="Process" /></td>
             <td><input v-model="form.grade" class="input h-8 w-16 px-2 text-[13px]" maxlength="40" placeholder="G1" aria-label="Grade" /></td>
-            <td><input v-model="form.qty_g" class="input h-8 w-[72px] px-2 text-right text-[13px] tabular-nums" type="number" min="0" max="1000" step="any" inputmode="decimal" placeholder="g" aria-label="Qty in grams, 0 to 1,000" /></td>
+            <td><input id="eq" v-model="form.qty_g" class="input h-8 w-[72px] px-2 text-right text-[13px] tabular-nums" type="number" min="0" max="1000" step="any" inputmode="decimal" placeholder="g" aria-label="Qty in grams, 0 to 1,000" /></td>
             <td><input id="esc" v-model="form.cupping_score" class="input h-8 w-[72px] px-2 text-right text-[13px] tabular-nums" type="number" min="0" max="100" step="any" inputmode="decimal" placeholder="/100" aria-label="Cupping score out of 100" /></td>
             <td>
               <select v-model="form.result" class="input h-8 w-[116px] px-2 text-[13px]" aria-label="Result">

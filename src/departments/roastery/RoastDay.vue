@@ -114,7 +114,11 @@ async function refresh() {
   if (keep && was && draft.value) {
     // Only what was typed goes back; untouched blends take their new figures. The loaded updated_at stays with the
     // typed values, so a save over someone else's newer change is still refused.
-    for (const [id, l] of Object.entries(keep.lines)) if (draft.value.lines[Number(id)] && norm(l) !== norm(was.lines[Number(id)])) draft.value.lines[Number(id)] = l;
+    for (const [id, l] of Object.entries(keep.lines)) {
+      const cur = draft.value.lines[Number(id)];
+      const w = was.lines[Number(id)];
+      if (cur && w) for (const k of ['batches', 'green', 'roasted'] as const) if (norm(l[k]) !== norm(w[k])) cur[k] = l[k];
+    }
     if (norm(keep.rejection) !== norm(was.rejection)) draft.value.rejection = keep.rejection;
     if (keep.note !== was.note) draft.value.note = keep.note;
     draft.value.updated_at = keep.updated_at;
