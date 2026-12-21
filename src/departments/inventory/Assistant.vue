@@ -48,7 +48,7 @@ async function ask(q: string, quick?: string) {
 <template>
   <div v-if="view" class="card card-pad">
     <div class="mb-4 flex flex-wrap items-baseline justify-between gap-2">
-      <h2 class="text-[17px] font-semibold">Inventory assistant</h2>
+      <h2 class="text-[17px] font-semibold">Warehouse assistant</h2>
       <span class="text-[13px] text-ink-3">Answers use the available data · execution needs approval</span>
     </div>
     <p v-if="view.roleQ" class="mb-4 text-sm text-ink-2"><span class="font-medium text-ink">{{ view.role }}</span> · {{ view.roleQ }}</p>

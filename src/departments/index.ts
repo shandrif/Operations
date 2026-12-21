@@ -44,7 +44,7 @@ export const modules: Record<string, DepartmentModule> = {
       { key: 'decisions', label: 'Decisions & approvals' },
       { key: 'campaigns', label: 'Campaigns & seasons' },
       { key: 'action', label: 'Action plan' },
-      { key: 'assistant', label: 'Inventory assistant' },
+      { key: 'assistant', label: 'Warehouse assistant' },
       { key: 'pr', label: 'Purchase requests' },
       { key: 'plans', label: 'Delivery plans' },
       { key: 'dispatch', label: 'Pre-dispatch check' },
