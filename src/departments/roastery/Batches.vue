@@ -1,19 +1,20 @@
 <script setup lang="ts">
-// Roasting batches: enter a day machine by machine, or read the KPIs for a period.
+// Roasting batches, like the PRODUCTION UPDATES sheet: enter a day's batches of each blend, or read a month.
 import { ref } from 'vue';
 import { Plus, Settings2 } from 'lucide-vue-next';
 import { api } from '@/api';
 import { todayLocal } from '@/format';
 import ErrorBox from '@/components/ErrorBox.vue';
 import Modal from '@/components/Modal.vue';
-import BatchDay from './BatchDay.vue';
-import BatchSummary from './BatchSummary.vue';
-import type { RoastMachine } from './types';
+import { GROUPS, GROUP_LABEL, type Group } from '../../../worker/roast-calc';
+import RoastDay from './RoastDay.vue';
+import RoastMonth from './RoastMonth.vue';
+import type { RoastBlend, RoastData, RoastMachine } from './types';
 
-const view = ref<'day' | 'summary'>('day');
+const view = ref<'day' | 'month'>('day');
 const day = ref(todayLocal());
-const summaryKey = ref(0); // the KPI view reloads after machines change
-const dayView = ref<InstanceType<typeof BatchDay> | null>(null);
+const summaryKey = ref(0); // the month view reloads after blends or machines change
+const dayView = ref<InstanceType<typeof RoastDay> | null>(null);
 const pageError = ref<string | null>(null);
 function openDay(d: string) {
   // Through the day view's own guard: asks before dropping unsaved entries, and waits out a save.
@@ -37,7 +38,7 @@ async function openMachines() {
   pageError.value = null;
   let list: RoastMachine[];
   try {
-    list = (await api<{ machines: RoastMachine[] }>(`/roastery/batches?from=${day.value}&to=${day.value}`)).machines;
+    list = (await api<RoastData>(`/roastery/roast?from=${day.value}&to=${day.value}`)).machines;
   } catch (e) {
     pageError.value = (e as Error).message;
     return;
@@ -70,26 +71,74 @@ async function saveMachines() {
     }
   }
 }
+
+// ---------- blends ----------
+interface BlendForm { id: number; name: string; grp: Group; green_kg: string | number; roasted_kg: string | number; machine_id: number | null; active: boolean }
+const blendRows = ref<BlendForm[] | null>(null);
+const roasters = ref<RoastMachine[]>([]);
+let savedBlends = new Map<number, string>();
+const blendError = ref<string | null>(null);
+async function openBlends() {
+  blendError.value = null;
+  pageError.value = null;
+  let d: RoastData;
+  try {
+    d = await api<RoastData>(`/roastery/roast?from=${day.value}&to=${day.value}`);
+  } catch (e) {
+    pageError.value = (e as Error).message;
+    return;
+  }
+  roasters.value = d.machines;
+  blendRows.value = d.blends.map((b: RoastBlend) => ({ id: b.id, name: b.name, grp: b.grp, green_kg: s(b.green_kg), roasted_kg: s(b.roasted_kg), machine_id: b.machine_id, active: !!b.active }));
+  savedBlends = new Map(blendRows.value.map((b) => [b.id, norm(b)]));
+}
+async function saveBlends() {
+  busy.value = true;
+  blendError.value = null;
+  let wrote = false;
+  try {
+    for (const b of blendRows.value!) {
+      if (b.id ? savedBlends.get(b.id) === norm(b) : !b.name.trim()) continue;
+      const body = { name: b.name, grp: b.grp, green_kg: n(b.green_kg), roasted_kg: n(b.roasted_kg), machine_id: b.machine_id, active: b.active };
+      if (b.id) await api(`/roastery/blends/${b.id}`, { method: 'PATCH', body });
+      else b.id = (await api<{ blend: { id: number } }>('/roastery/blends', { body })).blend.id;
+      wrote = true;
+      savedBlends.set(b.id, norm(b)); // only this row: a later failure leaves the rest to be sent again
+    }
+    blendRows.value = null;
+  } catch (e) {
+    blendError.value = (e as Error).message;
+  } finally {
+    busy.value = false;
+    if (wrote) {
+      summaryKey.value++;
+      dayView.value?.refresh();
+    }
+  }
+}
 </script>
 
 <template>
   <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
     <div class="flex rounded-[10px] border border-line-strong bg-card p-0.5" role="group" aria-label="View">
       <button class="h-8 rounded-lg px-3 text-[13px] transition-colors" :class="view === 'day' ? 'bg-ink text-white' : 'text-ink-2 hover:bg-raised'" @click="view = 'day'">Enter a day</button>
-      <button class="h-8 rounded-lg px-3 text-[13px] transition-colors" :class="view === 'summary' ? 'bg-ink text-white' : 'text-ink-2 hover:bg-raised'" @click="view = 'summary'">KPIs</button>
+      <button class="h-8 rounded-lg px-3 text-[13px] transition-colors" :class="view === 'month' ? 'bg-ink text-white' : 'text-ink-2 hover:bg-raised'" @click="view = 'month'">Month</button>
     </div>
-    <button class="btn btn-quiet btn-sm" @click="openMachines"><Settings2 :size="16" :stroke-width="1.5" />Machines</button>
+    <div class="flex gap-2">
+      <button class="btn btn-quiet btn-sm" @click="openBlends"><Settings2 :size="16" :stroke-width="1.5" />Blends</button>
+      <button class="btn btn-quiet btn-sm" @click="openMachines"><Settings2 :size="16" :stroke-width="1.5" />Machines</button>
+    </div>
   </div>
 
   <ErrorBox :error="pageError" />
-  <!-- The day view stays mounted while the KPIs show, so unsaved entries are kept -->
-  <div v-show="view === 'day'"><BatchDay ref="dayView" v-model:date="day" /></div>
-  <BatchSummary v-if="view === 'summary'" :key="summaryKey" @open-day="openDay" />
+  <!-- The day view stays mounted while the month shows, so unsaved entries are kept -->
+  <div v-show="view === 'day'"><RoastDay ref="dayView" v-model:date="day" /></div>
+  <RoastMonth v-if="view === 'month'" :key="summaryKey" @open-day="openDay" />
 
   <Modal v-if="machines" title="Machines" wide @close="machines = null">
     <form @submit.prevent="saveMachines">
       <ErrorBox :error="machineError" />
-      <p class="mb-4 text-[13px] text-ink-2">Minutes a batch and staff are the usual for each machine. New batches take them, for kg per machine hour and kg per labour hour; a batch can have its own minutes. Batches already saved keep what they were saved with.</p>
+      <p class="mb-4 text-[13px] text-ink-2">Minutes a batch and staff are the usual for each machine. A blend roasted on a machine takes them when a day is saved, for kg per machine hour and kg per labour hour. Days already saved keep what they were saved with.</p>
       <div class="overflow-x-auto">
         <table class="table min-w-[720px] text-[13px]">
           <thead><tr><th>Name</th><th class="w-24 num">Batch kg</th><th class="w-28 num">Minutes a batch</th><th class="w-20 num">Staff</th><th>Note</th><th class="w-16">In use</th></tr></thead>
@@ -109,6 +158,40 @@ async function saveMachines() {
       <div class="sticky bottom-0 -mx-5 -mb-5 mt-5 flex justify-end gap-2 border-t border-line bg-card px-5 py-4">
         <button type="button" class="btn btn-quiet" @click="machines = null">Cancel</button>
         <button class="btn" :disabled="busy">{{ busy ? 'Saving…' : 'Save machines' }}</button>
+      </div>
+    </form>
+  </Modal>
+
+  <Modal v-if="blendRows" title="Blends" wide @close="blendRows = null">
+    <form @submit.prevent="saveBlends">
+      <ErrorBox :error="blendError" />
+      <p class="mb-4 text-[13px] text-ink-2">Kg a batch is what goes into and comes out of one batch, like the sheet's formulas. A day takes these figures when a blend is first entered; days already saved keep theirs. The machine gives kg per machine hour.</p>
+      <div class="overflow-x-auto">
+        <table class="table min-w-[760px] text-[13px]">
+          <thead><tr><th>Name</th><th class="w-32">Group</th><th class="w-24 num">Green kg a batch</th><th class="w-24 num">Roasted kg a batch</th><th class="w-40">Machine</th><th class="w-16">In use</th></tr></thead>
+          <tbody>
+            <tr v-for="(b, i) in blendRows" :key="b.id || `new${i}`">
+              <td><input v-model="b.name" class="input h-8" maxlength="80" :required="!!b.id" aria-label="Name" /></td>
+              <td>
+                <select v-model="b.grp" class="input h-8" aria-label="Group"><option v-for="g in GROUPS" :key="g" :value="g">{{ GROUP_LABEL[g] }}</option></select>
+              </td>
+              <td><input v-model="b.green_kg" class="input h-8 text-right tabular-nums" type="number" min="0" max="1000" step="any" inputmode="decimal" :required="!!b.id || !!b.name.trim()" aria-label="Green kg a batch" /></td>
+              <td><input v-model="b.roasted_kg" class="input h-8 text-right tabular-nums" type="number" min="0" max="1000" step="any" inputmode="decimal" :required="!!b.id || !!b.name.trim()" aria-label="Roasted kg a batch" /></td>
+              <td>
+                <select v-model="b.machine_id" class="input h-8" aria-label="Machine">
+                  <option :value="null">Not set</option>
+                  <option v-for="m in roasters" :key="m.id" :value="m.id">{{ m.name }}</option>
+                </select>
+              </td>
+              <td><input v-model="b.active" type="checkbox" class="h-4 w-4 accent-ink" aria-label="In use" /></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <button type="button" class="btn btn-quiet btn-sm mt-3" @click="blendRows.push({ id: 0, name: '', grp: 'other', green_kg: '', roasted_kg: '', machine_id: null, active: true })"><Plus :size="16" :stroke-width="1.5" />Add blend</button>
+      <div class="sticky bottom-0 -mx-5 -mb-5 mt-5 flex justify-end gap-2 border-t border-line bg-card px-5 py-4">
+        <button type="button" class="btn btn-quiet" @click="blendRows = null">Cancel</button>
+        <button class="btn" :disabled="busy">{{ busy ? 'Saving…' : 'Save blends' }}</button>
       </div>
     </form>
   </Modal>

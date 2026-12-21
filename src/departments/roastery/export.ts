@@ -5,13 +5,13 @@ import type { ExportColumn, ExportSheet } from '@/excel';
 import { addDays, fmtDay, fmtMonth, shiftMonth, todayLocal, weekLabel, weekday } from '@/format';
 import { activitySheet } from '@/activity';
 import { defaultTitle, updateRows, type FactoryUpdate } from '../../../worker/factory-update';
-import { batchRates, summarise } from '../../../worker/batches-calc';
+import { GROUPS, GROUP_LABEL, summarise } from '../../../worker/roast-calc';
 import { maturingLots, maturingStock, producedAfter } from '../../../worker/maturing';
 import { restDays } from '../../../worker/packaging';
 import { downtimeHours, duration, jobStatus } from '../../../worker/maintenance';
 import { b2bRows } from '../../../worker/b2b';
 import { gasHistory, isLow } from '../../../worker/gas';
-import { STATUS_LABEL, daysOnHand, latestLevels, tons, utilisation, type DayInfo, type Entry, type Order, type Product, type Production, type Stock, type Week, type WeekReport, type BatchData, type Maturing, type PackingData, type PackMaterialsData, type GreenSample, RESULT_LABEL, type MaintenanceData, type MaintJob, type Downtime, type B2BData, type OvertimeData, type GasData } from './types';
+import { STATUS_LABEL, daysOnHand, latestLevels, tons, utilisation, type DayInfo, type Entry, type Order, type Product, type Production, type Stock, type Week, type WeekReport, type RoastData, type Maturing, type PackingData, type PackMaterialsData, type GreenSample, RESULT_LABEL, type MaintenanceData, type MaintJob, type Downtime, type B2BData, type OvertimeData, type GasData } from './types';
 
 interface GridRow { code: string; old: string; name: string; unit: string; total: number; days: Record<string, number> }
 
@@ -102,67 +102,53 @@ async function updatesSheet(from: string, to: string): Promise<ExportSheet> {
   };
 }
 
-/** Roasting batches within [from, to]: every batch with its kg per machine and labour hour, each machine's hours by day, and the KPIs. */
-async function batchSheets(from: string, to: string): Promise<ExportSheet[]> {
-  const d = await api<BatchData>(`/roastery/batches?from=${from}&to=${to}`);
-  const name = new Map(d.machines.map((m) => [m.id, m.name]));
-  const rate = (x: (typeof d.batches)[number]) => batchRates(x);
-  const date = (x: { date: string }) => new Date(`${x.date}T00:00:00`);
-  const r1 = (v: number | null) => (v == null ? null : Math.round(v * 10) / 10);
-  const kg = '#,##0.0';
-  const sum = summarise(d.machines, d.machine_days, d.batches);
-  const hourRows = d.machine_days.map((x) => ({ ...x, machine: name.get(x.machine_id) ?? '' }));
-  const kpiRow = (label: string, k: (typeof sum.machines)[number] | typeof sum.total) => ({ label, ...k });
+/** Roasting within [from, to], like the PRODUCTION UPDATES sheet: batches of each blend per day, then totals by blend. */
+async function roastSheets(from: string, to: string): Promise<ExportSheet[]> {
+  const d = await api<RoastData>(`/roastery/roast?from=${from}&to=${to}`);
+  const sum = summarise(d.blends, d.lines, d.days);
+  const kg = '#,##0';
+  const batches = (v: number | null | undefined) => (v == null || Number.isInteger(v) ? '#,##0' : '#,##0.0#');
+  type Day = (typeof sum.days)[number];
+  const used = sum.blends; // blends roasted in the period, in blend order
   return [
     {
-      name: 'Roasting batches',
-      rows: d.batches,
+      name: 'Roasting by day',
+      rows: sum.days,
       columns: [
-        { header: 'Date', value: date, format: 'dd-mmm-yyyy', width: 13 },
-        { header: 'Machine', value: (x) => name.get(x.machine_id) ?? '', width: 16 },
-        { header: 'Batch', value: (x) => x.seq, width: 7 },
-        { header: 'Bean', value: (x) => x.bean, width: 32 },
-        { header: 'Green kg', value: (x) => x.green_kg, format: kg, width: 11 },
-        { header: 'Roasted kg', value: (x) => x.roasted_kg, format: kg, width: 11 },
-        { header: 'Loss %', value: (x) => (x.green_kg && x.roasted_kg != null ? r1(((x.green_kg - x.roasted_kg) / x.green_kg) * 100) : null), format: '0.0', width: 9 },
-        { header: 'Rejected', value: (x) => (x.rejected ? 'Yes' : ''), width: 9 },
-        { header: 'Minutes', value: (x) => rate(x).minutes, format: '0.#', width: 9 },
-        { header: 'Staff', value: (x) => rate(x).staff, width: 7 },
-        { header: 'Kg per machine hour', value: (x) => r1(rate(x).kg_per_machine_hour), format: '0.0', width: 18 },
-        { header: 'Kg per labour hour', value: (x) => r1(rate(x).kg_per_labour_hour), format: '0.0', width: 17 },
-        { header: 'Note', value: (x) => x.note, width: 30 },
+        { header: 'Date', value: (x: Day) => new Date(`${x.date}T00:00:00`), format: 'dd-mmm-yyyy', width: 13 },
+        ...used.map((b) => ({ header: b.name, value: (x: Day) => x.by_blend[b.blend_id] ?? null, format: (x: Day) => batches(x.by_blend[b.blend_id]), width: Math.max(9, Math.min(b.name.length + 2, 18)) })),
+        { header: 'Rejection kg', value: (x: Day) => x.rejection_kg, format: '#,##0.#', width: 12 },
+        { header: 'Roasted kg', value: (x: Day) => x.roasted_kg, format: kg, width: 12 },
+        { header: 'Green kg', value: (x: Day) => x.green_in_kg, format: kg, width: 12 },
+        { header: 'Note', value: (x: Day) => x.note, width: 24 },
       ],
     },
     {
-      name: 'Machine hours',
-      rows: hourRows,
+      name: 'Roasting by blend',
+      rows: [...used.map((b) => ({ label: b.name, group: GROUP_LABEL[b.grp], ...b })), ...GROUPS.filter((g) => sum.groups[g].batches).map((g) => ({ label: `All ${GROUP_LABEL[g].toLowerCase()}`, group: '', ...sum.groups[g] })), { label: 'Total', group: '', ...sum.total, share_pct: sum.total.batches ? 100 : null }],
       columns: [
-        { header: 'Date', value: date, format: 'dd-mmm-yyyy', width: 13 },
-        { header: 'Machine', value: (x) => x.machine, width: 16 },
-        { header: 'Planned h', value: (x) => x.planned_hours, format: '0.0', width: 10 },
-        { header: 'Running h', value: (x) => x.running_hours, format: '0.0', width: 10 },
-        { header: 'Downtime h', value: (x) => x.downtime_hours, format: '0.0', width: 11 },
-        { header: 'Downtime reason', value: (x) => x.downtime_reason, width: 30 },
+        { header: 'Blend', value: (x) => x.label, width: 22 },
+        { header: 'Group', value: (x) => x.group, width: 10 },
+        { header: 'Batches', value: (x) => x.batches, format: (x) => batches(x.batches), width: 10 },
+        { header: 'Green kg', value: (x) => x.green_kg, format: kg, width: 12 },
+        { header: 'Roasted kg', value: (x) => x.roasted_kg, format: kg, width: 12 },
+        { header: 'Share of green %', value: (x) => (x.share_pct == null ? null : Math.round(x.share_pct * 10) / 10), format: '0.0', width: 16 },
       ],
     },
     {
-      name: 'Roasting KPIs',
-      rows: [...sum.machines.filter((m) => m.batches || m.running_hours || m.planned_hours || m.downtime_hours).map((m) => kpiRow(m.name, m)), kpiRow('Total', sum.total)],
+      name: 'Roasting totals',
+      rows: [
+        { item: 'Roasted kg', value: sum.total.roasted_kg },
+        { item: 'Green kg into batches', value: sum.total.green_kg },
+        { item: 'Rejection kg', value: sum.total.rejection_kg },
+        { item: 'All green used kg', value: sum.total.green_in_kg },
+        { item: 'Yield % (roasted against all green used)', value: sum.total.yield_pct == null ? null : Math.round(sum.total.yield_pct * 10) / 10 },
+        { item: 'Kg per machine hour', value: sum.total.kg_per_machine_hour == null ? null : Math.round(sum.total.kg_per_machine_hour * 10) / 10 },
+        { item: 'Kg per labour hour', value: sum.total.kg_per_labour_hour == null ? null : Math.round(sum.total.kg_per_labour_hour * 10) / 10 },
+      ],
       columns: [
-        { header: 'Machine', value: (x) => x.label, width: 16 },
-        { header: 'Batches', value: (x) => x.batches, width: 9 },
-        { header: 'Rejected', value: (x) => x.rejected, width: 9 },
-        { header: 'Green kg', value: (x) => r1(x.green_kg), format: kg, width: 11 },
-        { header: 'Roasted kg', value: (x) => r1(x.roasted_kg), format: kg, width: 11 },
-        { header: 'Loss %', value: (x) => r1(x.loss_pct), format: '0.0', width: 9 },
-        { header: 'Running h', value: (x) => r1(x.running_hours), format: '0.0', width: 10 },
-        { header: 'Downtime h', value: (x) => r1(x.downtime_hours), format: '0.0', width: 11 },
-        { header: 'Roasting h', value: (x) => r1(x.batch_hours), format: '0.0', width: 11 },
-        { header: 'Labour h', value: (x) => r1(x.labour_hours), format: '0.0', width: 10 },
-        { header: 'Kg per machine hour', value: (x) => r1(x.kg_per_machine_hour), format: '0.0', width: 18 },
-        { header: 'Kg per labour hour', value: (x) => r1(x.kg_per_labour_hour), format: '0.0', width: 17 },
-        { header: 'Capacity used %', value: (x) => r1(x.utilisation_pct), format: '0.0', width: 15 },
-        { header: 'Batch fill %', value: (x) => r1(x.fill_pct), format: '0.0', width: 12 },
+        { header: 'Item', value: (x) => x.item, width: 40 },
+        { header: 'Value', value: (x) => x.value, format: '#,##0.0', width: 14 },
       ],
     },
   ];
@@ -414,7 +400,7 @@ export async function roasterySheets(month: string): Promise<ExportSheet[]> {
     ...(await maintenanceSheets(`${month}-01`, addDays(`${shiftMonth(month, 1)}-01`, -1))),
     await overtimeSheet(`${month}-01`, addDays(`${shiftMonth(month, 1)}-01`, -1)),
     await gasSheet(`${month}-01`, addDays(`${shiftMonth(month, 1)}-01`, -1)),
-    ...(await batchSheets(`${month}-01`, addDays(`${shiftMonth(month, 1)}-01`, -1))),
+    ...(await roastSheets(`${month}-01`, addDays(`${shiftMonth(month, 1)}-01`, -1))),
     ...(await packSheets(`${month}-01`, addDays(`${shiftMonth(month, 1)}-01`, -1))),
     await updatesSheet(`${month}-01`, addDays(`${shiftMonth(month, 1)}-01`, -1)),
     {
@@ -550,7 +536,7 @@ export async function roasteryWeekSheets(sunday: string): Promise<ExportSheet[]>
     ...(await maintenanceSheets(sunday, saturday)),
     await overtimeSheet(sunday, saturday),
     await gasSheet(sunday, saturday),
-    ...(await batchSheets(sunday, saturday)),
+    ...(await roastSheets(sunday, saturday)),
     ...(await packSheets(sunday, saturday)),
     await updatesSheet(sunday, saturday),
     activitySheet(r.activity),
