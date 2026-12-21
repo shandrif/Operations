@@ -48,14 +48,14 @@ const busy = ref(false);
 const formError = ref<string | null>(null);
 
 // ---------- add or edit one sample ----------
-interface Form { id: number; origin: string; supplier: string; lot: string; process: string; grade: string; received_date: string; bean_status: string; result: GreenSample['result']; cupping_score: string | number; note: string; max: string }
+interface Form { id: number; origin: string; supplier: string; lot: string; process: string; grade: string; received_date: string; bean_status: string; result: GreenSample['result']; cupping_score: string | number; qty_g: string | number; note: string; max: string }
 const form = ref<Form | null>(null);
 function openSample(s?: GreenSample, focusScore = false) {
   formError.value = null;
   const max = todayLocal();
   form.value = s
-    ? { id: s.id, origin: s.origin, supplier: s.supplier, lot: s.lot, process: s.process, grade: s.grade, received_date: s.received_date ?? '', bean_status: s.bean_status, result: s.result, cupping_score: s.cupping_score ?? '', note: s.note, max }
-    : { id: 0, origin: '', supplier: '', lot: '', process: '', grade: '', received_date: max, bean_status: '', result: 'pending', cupping_score: '', note: '', max };
+    ? { id: s.id, origin: s.origin, supplier: s.supplier, lot: s.lot, process: s.process, grade: s.grade, received_date: s.received_date ?? '', bean_status: s.bean_status, result: s.result, cupping_score: s.cupping_score ?? '', qty_g: s.qty_g ?? '', note: s.note, max }
+    : { id: 0, origin: '', supplier: '', lot: '', process: '', grade: '', received_date: max, bean_status: '', result: 'pending', cupping_score: '', qty_g: '', note: '', max };
   if (focusScore) nextTick(() => document.getElementById('sc')?.focus());
 }
 async function saveSample() {
@@ -63,7 +63,7 @@ async function saveSample() {
   busy.value = true;
   formError.value = null;
   try {
-    const body = { origin: f.origin, supplier: f.supplier, lot: f.lot, process: f.process, grade: f.grade, received_date: f.received_date || null, bean_status: f.bean_status, result: f.result, cupping_score: f.cupping_score === '' ? null : Number(f.cupping_score), note: f.note };
+    const body = { origin: f.origin, supplier: f.supplier, lot: f.lot, process: f.process, grade: f.grade, received_date: f.received_date || null, bean_status: f.bean_status, result: f.result, cupping_score: f.cupping_score === '' ? null : Number(f.cupping_score), qty_g: f.qty_g === '' ? null : Number(f.qty_g), note: f.note };
     if (f.id) await api(`/roastery/samples/${f.id}`, { method: 'PATCH', body });
     else await api('/roastery/samples', { body });
     form.value = null;
@@ -167,9 +167,9 @@ async function importRows() {
     </div>
 
     <section class="card relative overflow-x-auto">
-      <table class="table min-w-[900px] text-[13px]">
+      <table class="table min-w-[960px] text-[13px]">
         <thead>
-          <tr><th>Received</th><th>Sample</th><th>Supplier</th><th>Process</th><th>Grade</th><th class="num">Cupping score</th><th>Result</th><th class="w-10"><span class="sr-only">Edit</span></th></tr>
+          <tr><th>Received</th><th>Sample</th><th>Supplier</th><th>Process</th><th>Grade</th><th class="num">Qty</th><th class="num">Cupping score</th><th>Result</th><th class="w-10"><span class="sr-only">Edit</span></th></tr>
         </thead>
         <tbody>
           <tr v-for="s in shown" :key="s.id">
@@ -182,6 +182,7 @@ async function importRows() {
             <td>{{ s.supplier }}</td>
             <td>{{ s.process }}</td>
             <td>{{ s.grade }}</td>
+            <td class="num text-ink-2">{{ s.qty_g != null ? `${fmt(s.qty_g, s.qty_g % 1 ? 1 : 0)} g` : '—' }}</td>
             <td class="num">
               <span v-if="s.cupping_score != null" class="text-sm font-medium">{{ score(s.cupping_score) }}</span>
               <button v-else class="btn btn-quiet btn-sm" @click="openSample(s, true)">Add score</button>
@@ -190,7 +191,7 @@ async function importRows() {
             <td><button class="btn btn-quiet btn-icon btn-sm border-0" :aria-label="`Edit ${s.origin}`" @click="openSample(s)"><Pencil :size="16" :stroke-width="1.5" /></button></td>
           </tr>
           <tr v-if="!shown.length">
-            <td colspan="8" class="text-ink-3">{{ samples.length ? 'No samples match' : 'No samples yet. Add one, or upload the sample report sheet.' }}</td>
+            <td colspan="9" class="text-ink-3">{{ samples.length ? 'No samples match' : 'No samples yet. Add one, or upload the sample report sheet.' }}</td>
           </tr>
         </tbody>
       </table>
@@ -213,6 +214,10 @@ async function importRows() {
         <div class="field">
           <label class="label" for="sc">Cupping score</label>
           <input id="sc" v-model="form.cupping_score" class="input tabular-nums" type="number" min="0" max="100" step="any" inputmode="decimal" placeholder="Out of 100" />
+        </div>
+        <div class="field">
+          <label class="label" for="sq">Qty (g)</label>
+          <input id="sq" v-model="form.qty_g" class="input tabular-nums" type="number" min="0" max="1000" step="any" inputmode="decimal" placeholder="0 to 1,000" />
         </div>
       </div>
       <div class="field">

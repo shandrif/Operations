@@ -838,7 +838,7 @@ r.delete('/pack-moves/:id', async (c) => {
 
 // ---------- green bean samples ----------
 // Samples sent by suppliers, each with its cupping score and result. Entered by hand or uploaded from the team's sheet.
-const SAMPLE_COLS = 's.id, s.origin, s.supplier, s.lot, s.process, s.grade, s.received_date, s.bean_status, s.result, s.cupping_score, s.note, s.sheet_key, s.created_at, s.updated_at';
+const SAMPLE_COLS = 's.id, s.origin, s.supplier, s.lot, s.process, s.grade, s.received_date, s.bean_status, s.result, s.cupping_score, s.qty_g, s.note, s.sheet_key, s.created_at, s.updated_at';
 const sampleBody = (b: Record<string, unknown>) => {
   const received = b.received_date === null || b.received_date === undefined || b.received_date === '' ? null : date(b.received_date, 'Received date');
   if (received && received > saudiToday()) fail(400, 'The received date is in the future.');
@@ -846,6 +846,8 @@ const sampleBody = (b: Record<string, unknown>) => {
   if (!(RESULTS as readonly string[]).includes(result)) fail(400, 'Result must be pending, approved or not approved.');
   const score = num(b.cupping_score, 'Cupping score');
   if (score !== null && score > 100) fail(400, 'Cupping score must be from 0 to 100.');
+  const qty = num(b.qty_g, 'Qty');
+  if (qty !== null && qty > 1000) fail(400, 'Qty must be from 0 to 1,000 g.');
   return {
     origin: str(b.origin, 'Origin', LIMITS.origin),
     supplier: text(b.supplier, LIMITS.supplier),
@@ -856,15 +858,16 @@ const sampleBody = (b: Record<string, unknown>) => {
     bean_status: text(b.bean_status, LIMITS.bean_status),
     result,
     cupping_score: score,
+    qty_g: qty,
     note: text(b.note, LIMITS.note),
   };
 };
 type Sample = ReturnType<typeof sampleBody>;
 const insertSample = (c: Ctx, s: Sample, key: string | null = null) =>
   c.env.DB.prepare(
-    `INSERT INTO roastery_green_samples (origin, supplier, lot, process, grade, received_date, bean_status, result, cupping_score, note, sheet_key, created_by)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-  ).bind(s.origin, s.supplier, s.lot, s.process, s.grade, s.received_date, s.bean_status, s.result, s.cupping_score, s.note, key, c.get('user').id);
+    `INSERT INTO roastery_green_samples (origin, supplier, lot, process, grade, received_date, bean_status, result, cupping_score, qty_g, note, sheet_key, created_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+  ).bind(s.origin, s.supplier, s.lot, s.process, s.grade, s.received_date, s.bean_status, s.result, s.cupping_score, s.qty_g, s.note, key, c.get('user').id);
 
 r.get('/samples', async (c) => {
   const { results } = await c.env.DB.prepare(
@@ -888,9 +891,9 @@ r.patch('/samples/:id', async (c) => {
   const s = sampleBody({ ...before, ...(await body(c)) });
   await c.env.DB.prepare(
     `UPDATE roastery_green_samples SET origin = ?, supplier = ?, lot = ?, process = ?, grade = ?, received_date = ?, bean_status = ?,
-     result = ?, cupping_score = ?, note = ?, updated_at = datetime('now') WHERE id = ?`,
+     result = ?, cupping_score = ?, qty_g = ?, note = ?, updated_at = datetime('now') WHERE id = ?`,
   )
-    .bind(s.origin, s.supplier, s.lot, s.process, s.grade, s.received_date, s.bean_status, s.result, s.cupping_score, s.note, id)
+    .bind(s.origin, s.supplier, s.lot, s.process, s.grade, s.received_date, s.bean_status, s.result, s.cupping_score, s.qty_g, s.note, id)
     .run();
   await log(c, 'update', 'green bean sample', id, { before, after: s });
   return c.json({ ok: true });
@@ -941,30 +944,38 @@ r.post('/samples/import', async (c) => {
 });
 
 // ---------- maintenance ----------
-// Planned maintenance jobs (planned date against done date) and machine downtime. Machines are named freely.
-const JOB_COLS = 'j.id, j.machine, j.job, j.planned_date, j.done_date, j.done_by, j.note, j.created_at, j.updated_at';
+// Planned maintenance jobs (planned date, then when the job started and ended) and machine downtime. Machines are named freely.
+const JOB_COLS = 'j.id, j.machine, j.job, j.planned_date, j.started_at, j.ended_at, j.done_by, j.note, j.created_at, j.updated_at';
 const DOWN_COLS = 'd.id, d.machine, d.down_at, d.up_at, d.reason, d.fix, d.note, d.created_at, d.updated_at';
 const when = (v: unknown, field: string) => {
   if (typeof v !== 'string' || !dateTime(v)) fail(400, `${field} must be a date and time.`);
   return v as string;
 };
+const maybeWhen = (v: unknown, field: string) => (v === null || v === undefined || v === '' ? null : when(v, field));
+// Saudi time now, with a few minutes of slack for a phone whose clock runs a little fast
+const latest = () => new Date(Date.now() + 3 * 3_600_000 + 5 * 60_000).toISOString().slice(0, 16);
 const jobBody = (b: Record<string, unknown>) => {
-  const done = b.done_date === null || b.done_date === undefined || b.done_date === '' ? null : date(b.done_date, 'Done date');
-  if (done && done > saudiToday()) fail(400, 'The done date is in the future.');
+  const started = maybeWhen(b.started_at, 'Started');
+  const ended = maybeWhen(b.ended_at, 'Ended');
+  const now = latest();
+  if (started && started > now) fail(400, 'Started is in the future.');
+  if (ended && ended > now) fail(400, 'Ended is in the future.');
+  if (ended && !started) fail(400, 'Fill in when the job started.');
+  if (started && ended && ended <= started) fail(400, 'Ended must be after it started.');
   return {
     machine: str(b.machine, 'Machine', 80),
     job: str(b.job, 'Job', 200),
     planned_date: date(b.planned_date, 'Planned date'),
-    done_date: done,
+    started_at: started,
+    ended_at: ended,
     done_by: text(b.done_by, 80),
     note: text(b.note, 500),
   };
 };
 const downBody = (b: Record<string, unknown>) => {
   const down = when(b.down_at, 'Went down');
-  const up = b.up_at === null || b.up_at === undefined || b.up_at === '' ? null : when(b.up_at, 'Back up');
-  // A few minutes of slack, for a phone whose clock runs a little fast
-  const now = new Date(Date.now() + 3 * 3_600_000 + 5 * 60_000).toISOString().slice(0, 16);
+  const up = maybeWhen(b.up_at, 'Back up');
+  const now = latest();
   if (down > now) fail(400, 'Went down is in the future.');
   if (up && up > now) fail(400, 'Back up is in the future.');
   if (up && up <= down) fail(400, 'Back up must be after it went down.');
@@ -983,9 +994,9 @@ r.get('/maintenance', async (c) => {
 r.post('/maint-jobs', async (c) => {
   const j = jobBody(await body(c));
   const row = await c.env.DB.prepare(
-    `INSERT INTO roastery_maint_jobs (machine, job, planned_date, done_date, done_by, note, created_by) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+    `INSERT INTO roastery_maint_jobs (machine, job, planned_date, started_at, ended_at, done_by, note, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
   )
-    .bind(j.machine, j.job, j.planned_date, j.done_date, j.done_by, j.note, c.get('user').id)
+    .bind(j.machine, j.job, j.planned_date, j.started_at, j.ended_at, j.done_by, j.note, c.get('user').id)
     .first<{ id: number }>();
   await log(c, 'create', 'maintenance job', row!.id, j);
   return c.json({ id: row!.id }, 201);
@@ -997,9 +1008,9 @@ r.patch('/maint-jobs/:id', async (c) => {
   if (!before) return fail(404, 'Job not found.');
   const j = jobBody({ ...before, ...(await body(c)) });
   await c.env.DB.prepare(
-    `UPDATE roastery_maint_jobs SET machine = ?, job = ?, planned_date = ?, done_date = ?, done_by = ?, note = ?, updated_at = datetime('now') WHERE id = ?`,
+    `UPDATE roastery_maint_jobs SET machine = ?, job = ?, planned_date = ?, started_at = ?, ended_at = ?, done_by = ?, note = ?, updated_at = datetime('now') WHERE id = ?`,
   )
-    .bind(j.machine, j.job, j.planned_date, j.done_date, j.done_by, j.note, id)
+    .bind(j.machine, j.job, j.planned_date, j.started_at, j.ended_at, j.done_by, j.note, id)
     .run();
   await log(c, 'update', 'maintenance job', id, { before, after: j });
   return c.json({ ok: true });

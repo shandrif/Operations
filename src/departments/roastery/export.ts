@@ -8,7 +8,7 @@ import { defaultTitle, updateRows, type FactoryUpdate } from '../../../worker/fa
 import { batchRates, summarise } from '../../../worker/batches-calc';
 import { maturingLots, maturingStock, producedAfter } from '../../../worker/maturing';
 import { restDays } from '../../../worker/packaging';
-import { downtimeHours, jobStatus } from '../../../worker/maintenance';
+import { downtimeHours, duration, jobStatus } from '../../../worker/maintenance';
 import { b2bRows } from '../../../worker/b2b';
 import { gasHistory, isLow } from '../../../worker/gas';
 import { STATUS_LABEL, daysOnHand, latestLevels, tons, utilisation, type DayInfo, type Entry, type Order, type Product, type Production, type Stock, type Week, type WeekReport, type BatchData, type Maturing, type PackingData, type PackMaterialsData, type GreenSample, RESULT_LABEL, type MaintenanceData, type MaintJob, type Downtime, type B2BData, type OvertimeData, type GasData } from './types';
@@ -226,6 +226,7 @@ async function samplesSheet(from: string, to: string): Promise<ExportSheet> {
       { header: 'Process', value: (s) => s.process, width: 18 },
       { header: 'Grade', value: (s) => s.grade, width: 8 },
       { header: 'Bean status', value: (s) => s.bean_status, width: 12 },
+      { header: 'Qty g', value: (s) => s.qty_g, format: (s) => (s.qty_g == null || Number.isInteger(s.qty_g) ? '#,##0' : '#,##0.0#'), width: 8 },
       { header: 'Cupping score', value: (s) => s.cupping_score, format: '0.00', width: 13 },
       { header: 'Result', value: (s: GreenSample) => RESULT_LABEL[s.result], width: 13 },
       { header: 'Note', value: (s) => s.note, width: 36 },
@@ -253,7 +254,7 @@ async function b2bSheet(month: string): Promise<ExportSheet> {
   };
 }
 
-/** Maintenance jobs planned or done within [from, to], and downtime that started within it. */
+/** Maintenance jobs planned or ended within [from, to], and downtime that started within it. */
 async function maintenanceSheets(from: string, to: string): Promise<ExportSheet[]> {
   const { jobs, downtime } = await api<MaintenanceData>('/roastery/maintenance');
   const today = todayLocal();
@@ -263,13 +264,16 @@ async function maintenanceSheets(from: string, to: string): Promise<ExportSheet[
   return [
     {
       name: 'Maintenance jobs',
-      rows: jobs.filter((j) => inRange(j.planned_date) || inRange(j.done_date)).reverse(),
+      rows: jobs.filter((j) => inRange(j.planned_date) || inRange(j.ended_at?.slice(0, 10) ?? null)).reverse(),
       columns: [
         { header: 'Machine', value: (j: MaintJob) => j.machine, width: 18 },
         { header: 'Job', value: (j: MaintJob) => j.job, width: 36 },
         { header: 'Planned', value: (j: MaintJob) => asDay(j.planned_date), format: 'dd-mmm-yyyy', width: 13 },
-        { header: 'Done', value: (j: MaintJob) => (j.done_date ? asDay(j.done_date) : null), format: 'dd-mmm-yyyy', width: 13 },
-        { header: 'Status', value: (j: MaintJob) => jobStatus(j.planned_date, j.done_date, today).label, width: 18 },
+        { header: 'Started', value: (j: MaintJob) => (j.started_at ? asTime(j.started_at) : null), format: 'dd-mmm-yyyy hh:mm', width: 18 },
+        { header: 'Ended', value: (j: MaintJob) => (j.ended_at ? asTime(j.ended_at) : null), format: 'dd-mmm-yyyy hh:mm', width: 18 },
+        { header: 'Hours', value: (j: MaintJob) => (j.started_at && j.ended_at ? downtimeHours(j.started_at, j.ended_at) : null), format: '0.0', width: 8 },
+        { header: 'Took', value: (j: MaintJob) => (j.started_at && j.ended_at ? duration(j.started_at, j.ended_at) : ''), width: 14 },
+        { header: 'Status', value: (j: MaintJob) => jobStatus(j.planned_date, j.started_at, j.ended_at, today).label, width: 18 },
         { header: 'Done by', value: (j: MaintJob) => j.done_by, width: 16 },
         { header: 'Note', value: (j: MaintJob) => j.note, width: 36 },
       ],

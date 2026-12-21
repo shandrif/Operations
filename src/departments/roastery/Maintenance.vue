@@ -1,11 +1,11 @@
 <script setup lang="ts">
-// Maintenance: planned jobs against the day they were done, and each time a machine was down.
+// Maintenance: planned jobs with when they started and ended, and each time a machine was down.
 import { computed, onBeforeUnmount, ref } from 'vue';
 import { Pencil, Plus } from 'lucide-vue-next';
 import { api } from '@/api';
 import { useLoad } from '@/load';
 import { fmt, fmtDate, fmtDateTime, saudiNow } from '@/format';
-import { downtimeHours, jobStatus, type JobKind } from '../../../worker/maintenance';
+import { downtimeHours, duration, jobStatus, type JobKind } from '../../../worker/maintenance';
 import ErrorBox from '@/components/ErrorBox.vue';
 import Modal from '@/components/Modal.vue';
 import StatCard from '@/components/StatCard.vue';
@@ -23,10 +23,10 @@ const { data, error, reload } = useLoad(() => {
 });
 
 // ---------- jobs ----------
-const jobs = computed(() => (data.value?.jobs ?? []).map((j) => ({ ...j, status: jobStatus(j.planned_date, j.done_date, today.value) })));
+const jobs = computed(() => (data.value?.jobs ?? []).map((j) => ({ ...j, status: jobStatus(j.planned_date, j.started_at, j.ended_at, today.value) })));
 const overdue = computed(() => jobs.value.filter((j) => j.status.kind === 'overdue').length);
-const dueSoon = computed(() => jobs.value.filter((j) => !j.done_date && j.status.kind !== 'overdue' && j.status.days <= 7).length);
-const done = computed(() => jobs.value.filter((j) => j.done_date));
+const dueSoon = computed(() => jobs.value.filter((j) => j.status.kind === 'due' || j.status.kind === 'upcoming').filter((j) => j.status.days <= 7).length);
+const done = computed(() => jobs.value.filter((j) => j.ended_at));
 const onTime = computed(() => done.value.filter((j) => j.status.kind === 'done').length);
 
 type JobFilter = 'open' | 'done' | 'all';
@@ -38,11 +38,11 @@ const jobFilters: { key: JobFilter; label: string }[] = [
 ];
 // Open jobs soonest first (overdue on top); done jobs most recent first.
 const shownJobs = computed(() => {
-  const open = jobs.value.filter((j) => !j.done_date).sort((a, b) => a.planned_date.localeCompare(b.planned_date));
-  const closed = done.value.slice().sort((a, b) => b.done_date!.localeCompare(a.done_date!));
+  const open = jobs.value.filter((j) => !j.ended_at).sort((a, b) => a.planned_date.localeCompare(b.planned_date));
+  const closed = done.value.slice().sort((a, b) => b.ended_at!.localeCompare(a.ended_at!));
   return jobFilter.value === 'open' ? open : jobFilter.value === 'done' ? closed : [...open, ...closed];
 });
-const tone: Record<JobKind, string> = { done: 'badge badge-good', late: 'badge badge-bad', overdue: 'badge badge-bad', due: 'badge badge-tan', upcoming: 'badge' };
+const tone: Record<JobKind, string> = { done: 'badge badge-good', late: 'badge badge-bad', running: 'badge badge-tan', overdue: 'badge badge-bad', due: 'badge badge-tan', upcoming: 'badge' };
 
 // ---------- downtime ----------
 const downtime = computed(() =>
@@ -79,18 +79,32 @@ async function run(fn: () => Promise<unknown>) {
 }
 
 // ---------- job form ----------
-interface JobForm { id: number; machine: string; job: string; planned_date: string; done_date: string; done_by: string; note: string }
+interface JobForm { id: number; machine: string; job: string; planned_date: string; started_at: string; ended_at: string; done_by: string; note: string }
 const jobForm = ref<JobForm | null>(null);
-function openJob(j?: MaintJob, markDone = false) {
+// "Start now" fills in the start time, "End now" the end time; both open the form so the time can be corrected.
+function openJob(j?: MaintJob, stamp?: 'start' | 'end') {
   formError.value = null;
-  now.value = saudiNow();
+  now.value = saudiNow(); // the time limits below match the time filled in
   jobForm.value = j
-    ? { id: j.id, machine: j.machine, job: j.job, planned_date: j.planned_date, done_date: j.done_date ?? (markDone ? today.value : ''), done_by: j.done_by, note: j.note }
-    : { id: 0, machine: machines.value[0] ?? '', job: '', planned_date: today.value, done_date: '', done_by: '', note: '' };
+    ? {
+        id: j.id,
+        machine: j.machine,
+        job: j.job,
+        planned_date: j.planned_date,
+        started_at: j.started_at ?? (stamp === 'start' ? now.value : ''),
+        ended_at: j.ended_at ?? (stamp === 'end' ? now.value : ''),
+        done_by: j.done_by,
+        note: j.note,
+      }
+    : { id: 0, machine: machines.value[0] ?? '', job: '', planned_date: today.value, started_at: '', ended_at: '', done_by: '', note: '' };
 }
+const formTook = computed(() => {
+  const f = jobForm.value;
+  return f && f.started_at && f.ended_at && f.ended_at > f.started_at ? duration(f.started_at, f.ended_at) : null;
+});
 function saveJob() {
   const f = jobForm.value!;
-  const body = { machine: f.machine, job: f.job, planned_date: f.planned_date, done_date: f.done_date || null, done_by: f.done_by, note: f.note };
+  const body = { machine: f.machine, job: f.job, planned_date: f.planned_date, started_at: f.started_at || null, ended_at: f.ended_at || null, done_by: f.done_by, note: f.note };
   return run(() => (f.id ? api(`/roastery/maint-jobs/${f.id}`, { method: 'PATCH', body }) : api('/roastery/maint-jobs', { body })));
 }
 function removeJob() {
@@ -152,9 +166,9 @@ function removeDown() {
       <button class="btn" @click="openJob()"><Plus :size="16" :stroke-width="1.5" />Add job</button>
     </div>
     <section class="card relative mb-8 overflow-x-auto">
-      <table class="table min-w-[820px] text-[13px]">
+      <table class="table min-w-[1040px] text-[13px]">
         <thead>
-          <tr><th>Machine</th><th>Job</th><th>Planned</th><th>Done</th><th>Status</th><th>Done by</th><th class="w-10"><span class="sr-only">Edit</span></th></tr>
+          <tr><th>Machine</th><th>Job</th><th>Planned</th><th>Started</th><th>Ended</th><th class="num">Took</th><th>Status</th><th>Done by</th><th class="w-10"><span class="sr-only">Edit</span></th></tr>
         </thead>
         <tbody>
           <tr v-for="j in shownJobs" :key="j.id">
@@ -165,15 +179,25 @@ function removeDown() {
             </td>
             <td class="whitespace-nowrap text-ink-2">{{ fmtDate(j.planned_date) }}</td>
             <td class="whitespace-nowrap text-ink-2">
-              <template v-if="j.done_date">{{ fmtDate(j.done_date) }}</template>
-              <button v-else class="btn btn-quiet btn-sm" @click="openJob(j, true)">Mark done</button>
+              <template v-if="j.started_at">{{ fmtDateTime(j.started_at) }}</template>
+              <button v-else class="btn btn-quiet btn-sm" @click="openJob(j, 'start')">Start now</button>
+            </td>
+            <td class="whitespace-nowrap text-ink-2">
+              <template v-if="j.ended_at">{{ fmtDateTime(j.ended_at) }}</template>
+              <button v-else-if="j.started_at" class="btn btn-quiet btn-sm" @click="openJob(j, 'end')">End now</button>
+              <template v-else>—</template>
+            </td>
+            <td class="num whitespace-nowrap">
+              <span v-if="j.started_at && j.ended_at" class="text-sm font-medium">{{ duration(j.started_at, j.ended_at) }}</span>
+              <span v-else-if="j.started_at" class="text-ink-2">{{ duration(j.started_at, now) }} so far</span>
+              <span v-else class="text-ink-3">—</span>
             </td>
             <td><span :class="tone[j.status.kind]">{{ j.status.label }}</span></td>
             <td>{{ j.done_by }}</td>
             <td><button class="btn btn-quiet btn-icon btn-sm border-0" :aria-label="`Edit ${j.job}`" @click="openJob(j)"><Pencil :size="16" :stroke-width="1.5" /></button></td>
           </tr>
           <tr v-if="!shownJobs.length">
-            <td colspan="7" class="text-ink-3">{{ jobs.length ? (jobFilter === 'open' ? 'No open jobs' : 'No jobs done yet') : 'No jobs yet. Add the maintenance you plan for each machine.' }}</td>
+            <td colspan="9" class="text-ink-3">{{ jobs.length ? (jobFilter === 'open' ? 'No open jobs' : 'No jobs done yet') : 'No jobs yet. Add the maintenance you plan for each machine.' }}</td>
           </tr>
         </tbody>
       </table>
@@ -230,9 +254,16 @@ function removeDown() {
       </div>
       <div class="field"><label class="label" for="jj">Job</label><input id="jj" v-model="jobForm.job" class="input" required maxlength="200" placeholder="For example Chaff collector cleaning" /></div>
       <div class="grid grid-cols-2 gap-x-3">
-        <div class="field"><label class="label" for="jd">Done on</label><input id="jd" v-model="jobForm.done_date" class="input" type="date" :max="today" /><p class="hint">Leave empty until it is done</p></div>
-        <div class="field"><label class="label" for="jb">Done by</label><input id="jb" v-model="jobForm.done_by" class="input" maxlength="80" /></div>
+        <div class="field">
+          <label class="label" for="js">Started</label><input id="js" v-model="jobForm.started_at" class="input" type="datetime-local" :max="now" />
+          <p class="hint">Leave empty until it starts</p>
+        </div>
+        <div class="field">
+          <label class="label" for="je">Ended</label><input id="je" v-model="jobForm.ended_at" class="input" type="datetime-local" :min="jobForm.started_at" :max="now" :disabled="!jobForm.started_at" />
+          <p class="hint">{{ formTook ? `Took ${formTook}` : 'Leave empty while it is going on' }}</p>
+        </div>
       </div>
+      <div class="field"><label class="label" for="jb">Done by</label><input id="jb" v-model="jobForm.done_by" class="input" maxlength="80" /></div>
       <div class="field"><label class="label" for="jn">Note</label><input id="jn" v-model="jobForm.note" class="input" maxlength="500" placeholder="Optional" /></div>
       <div class="flex items-center justify-between gap-2">
         <button v-if="jobForm.id" type="button" class="btn btn-quiet text-bad" :disabled="busy" @click="removeJob">Delete</button>

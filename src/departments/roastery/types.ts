@@ -122,6 +122,7 @@ export interface GreenSample {
   bean_status: string;
   result: 'pending' | 'approved' | 'not_approved';
   cupping_score: number | null;
+  qty_g: number | null; // grams of the sample, 0 to 1,000
   note: string;
   sheet_key: string | null;
   created_at: string;
@@ -135,7 +136,8 @@ export interface MaintJob {
   machine: string;
   job: string;
   planned_date: string;
-  done_date: string | null;
+  started_at: string | null; // YYYY-MM-DDTHH:MM, Saudi time
+  ended_at: string | null;
   done_by: string;
   note: string;
   created_by_name: string | null;
