@@ -1,5 +1,6 @@
 // Sending email through Brevo, and the roastery alerts that use it.
 import type { Env } from './lib';
+import { whAlertKey, type WhAlertItem } from './wh-alert';
 import { daysOnHand, addDays, weekStart } from './roastery-calc';
 import {
   asTest,
@@ -8,6 +9,7 @@ import {
   orderReminderEmail,
   riyadhDate,
   testEmail,
+  warehouseAlertEmail,
   weeklyEmail,
   type DueOrder,
   type LowGroup,
@@ -15,7 +17,7 @@ import {
 } from './emails';
 
 export const LOW_DAYS = 7;
-type Kind = 'notify_weekly' | 'notify_low_stock' | 'notify_orders';
+type Kind = 'notify_weekly' | 'notify_low_stock' | 'notify_orders' | 'notify_wh_alerts';
 interface To {
   email: string;
   name: string;
@@ -130,6 +132,19 @@ const claim = async (env: Env, key: string) =>
 const release = async (env: Env, keys: string[]) => {
   if (keys.length) await env.DB.batch(keys.map((k) => env.DB.prepare('DELETE FROM email_state WHERE key = ?').bind(k)));
 };
+
+/**
+ * Warehouse stock alert after an On Hand upload, to the Warehouse manager (and admins who turned it on).
+ * Each report and list goes out once; returns whether an email went out.
+ */
+export async function warehouseAlert(env: Env, deptId: number, userId: number, date: string, items: WhAlertItem[]) {
+  if (!env.BREVO_API_KEY || !items.length) return false;
+  const key = await whAlertKey(date, items);
+  if (!(await claim(env, key))) return false;
+  const ok = await sendToSubscribers(env, deptId, 'notify_wh_alerts', warehouseAlertEmail({ date, url: env.APP_URL, items }), userId);
+  if (!ok) await release(env, [key]);
+  return ok;
+}
 
 /** Day before an order's ETA: one reminder per order per date. */
 export async function orderReminders(env: Env, today: string) {

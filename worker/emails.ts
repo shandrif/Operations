@@ -138,6 +138,44 @@ Stock on hand: ${o.url}/d/roastery/stock`,
   };
 }
 
+export interface WhAlertLine {
+  code: string;
+  name: string;
+  unit: string;
+  stock: number;
+  cover: number | null;
+  min: number | null;
+  near: boolean;
+  priority: string;
+  status: string;
+}
+
+export function warehouseAlertEmail(o: { date: string; url: string; items: WhAlertLine[] }): Mail {
+  // High priority (P1) first, whatever their status; then the other items near stockout.
+  const high = o.items.filter((i) => i.priority === 'P1');
+  const near = o.items.filter((i) => i.priority !== 'P1' && i.near);
+  const cover = (i: WhAlertLine) => (i.cover == null ? '' : `, cover ${num(i.cover, 1)} days${i.min == null ? '' : ` (minimum ${num(i.min)})`}`);
+  const line = (i: WhAlertLine) => `${i.name} (${i.code}): ${i.status}, ${num(i.stock)} ${i.unit}${cover(i)}`;
+  const parts = [high.length ? `${high.length} high priority` : '', near.length ? `${near.length} near stockout` : ''].filter(Boolean);
+  const href = `${o.url}/d/inventory`;
+  const intro = `After the On Hand report of ${date(o.date)}:`;
+  const sections = [
+    { title: 'High priority', items: high },
+    { title: 'Near stockout', items: near },
+  ].filter((x) => x.items.length);
+  return {
+    subject: `Warehouse: ${parts.join(', ')}`,
+    html: layout({
+      title: 'Warehouse stock alert',
+      body: p(esc(intro)) + sections.map((x) => p(`<strong>${x.title}</strong>`) + list(x.items.map((i) => esc(line(i))))).join(''),
+      button: { label: 'Open Warehouse', href },
+      url: o.url,
+      optional: true,
+    }),
+    text: [intro, ...sections.map((x) => `\n${x.title}\n${x.items.map((i) => `- ${line(i)}`).join('\n')}`), `\nWarehouse: ${href}`].join('\n'),
+  };
+}
+
 export interface DueOrder {
   description: string;
   group_name: string | null;

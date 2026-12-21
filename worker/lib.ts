@@ -31,6 +31,7 @@ export interface UserRow {
   notify_weekly: number;
   notify_low_stock: number;
   notify_orders: number;
+  notify_wh_alerts: number;
 }
 
 export type AppEnv = { Bindings: Env; Variables: { user: UserRow; deptId: number } };
@@ -54,7 +55,7 @@ export function publicUser(u: UserRow) {
     must_change_password: !!u.must_change_password,
     last_login_at: u.last_login_at,
     created_at: u.created_at,
-    notify: { weekly: !!u.notify_weekly, low_stock: !!u.notify_low_stock, orders: !!u.notify_orders },
+    notify: { weekly: !!u.notify_weekly, low_stock: !!u.notify_low_stock, orders: !!u.notify_orders, wh_alerts: !!u.notify_wh_alerts },
   };
 }
 

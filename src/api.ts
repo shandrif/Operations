@@ -9,7 +9,7 @@ export interface User {
   last_login_at: string | null;
   created_at: string;
   department_name?: string | null;
-  notify: { weekly: boolean; low_stock: boolean; orders: boolean };
+  notify: { weekly: boolean; low_stock: boolean; orders: boolean; wh_alerts: boolean };
 }
 
 export interface Department {

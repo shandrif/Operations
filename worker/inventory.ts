@@ -1,7 +1,8 @@
 import { Hono, type Next } from 'hono';
-import { audit, fail, requireAuth, type AppEnv, type Ctx } from './lib';
+import { audit, body, fail, requireAuth, type AppEnv, type Ctx } from './lib';
 import { syncBeanStock } from './bean-soh';
-import { checkLowStock } from './notify';
+import { checkLowStock, warehouseAlert } from './notify';
+import { cleanAlert } from './wh-alert';
 
 // Inventory: the artifact's engine runs in the browser on the model snapshot (KV) and the team's documents (D1).
 // The API stores and serves them; every change is written to the audit log.
@@ -66,6 +67,13 @@ r.put('/docs/:col/:id', async (c) => {
     if (date) c.executionCtx.waitUntil(checkLowStock(c.env, date, user.id).catch((e) => console.error('low stock check failed', e)));
   }
   return c.json({ ok: true });
+});
+
+// The browser's list of near-stockout and high-priority items after an On Hand upload; emailed once per report and list.
+r.post('/alerts', async (c) => {
+  const { date, items } = cleanAlert(await body(c));
+  const sent = await warehouseAlert(c.env, c.get('deptId'), c.get('user').id, date, items);
+  return c.json({ sent, items: items.length });
 });
 
 r.delete('/docs/:col/:id', async (c) => {

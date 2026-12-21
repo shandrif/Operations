@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue';
 import { Download, Upload } from 'lucide-vue-next';
+import { api } from '@/api';
 import { todayLocal } from '@/format';
+import { alertItems } from './engine/alerts';
 import { useEngine } from './engine';
 import { en } from './engine/labels';
 import { fields } from './engine/run';
@@ -38,6 +40,11 @@ async function upload(k: string, e: Event) {
     fields['#ohd'] = stockDate.value;
     const r = await E.UPH[k](wb);
     msg[k] = { text: strip(r) };
+    // A new On Hand report emails the items near stockout and the high-priority ones to the Warehouse manager.
+    if (k === 'oh') {
+      const a = await api<{ sent: boolean; items: number }>('/inventory/alerts', { body: { date: stockDate.value, items: alertItems(E) } }).catch(() => null);
+      if (a?.sent) msg[k] = { text: `${msg[k].text} · Stock alert emailed (${a.items} items)` };
+    }
   } catch (err) {
     msg[k] = { text: `Could not read: ${(err as Error).message || err}`, bad: true };
   } finally {

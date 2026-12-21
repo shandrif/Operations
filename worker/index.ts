@@ -119,14 +119,16 @@ app.patch('/auth/notify', requireAuth, async (c) => {
   const pick = (v: unknown) => (typeof v === 'boolean' ? (v ? 1 : 0) : null);
   const r = await c.env.DB.prepare(
     `UPDATE users SET notify_weekly = COALESCE(?, notify_weekly), notify_low_stock = COALESCE(?, notify_low_stock),
-       notify_orders = COALESCE(?, notify_orders), updated_at = datetime('now') WHERE id = ? RETURNING *`,
+       notify_orders = COALESCE(?, notify_orders), notify_wh_alerts = COALESCE(?, notify_wh_alerts), updated_at = datetime('now')
+       WHERE id = ? RETURNING *`,
   )
-    .bind(pick(b.weekly), pick(b.low_stock), pick(b.orders), u.id)
+    .bind(pick(b.weekly), pick(b.low_stock), pick(b.orders), pick(b.wh_alerts), u.id)
     .first<UserRow>();
   await audit(c, 'update', 'email settings', u.id, u.department_id, {
     weekly: !!r!.notify_weekly,
     low_stock: !!r!.notify_low_stock,
     orders: !!r!.notify_orders,
+    wh_alerts: !!r!.notify_wh_alerts,
   });
   return c.json({ user: publicUser(r!) });
 });

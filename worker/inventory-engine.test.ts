@@ -2,6 +2,7 @@
 // app's store with the artifact's document paths.
 import { describe, expect, it } from 'vitest';
 import { startEngine } from '../src/departments/inventory/engine/run';
+import { alertItems } from '../src/departments/inventory/engine/alerts';
 
 const wk = (n: number) => [Array(16).fill(n), Array(16).fill(0), Array(16).fill(0)];
 // An item is active when it moved in the last 30 days (li: last issue).
@@ -44,5 +45,15 @@ describe('inventory engine', () => {
     await ready;
     await E.put('cfg/thr', { cmin: 30, cmax: 120 });
     expect(saved).toEqual(['cfg/thr']);
+  });
+
+  it('lists near-stockout and high-priority items for the alert email', async () => {
+    const { engine: E, ready } = startEngine({ DATA, docs: [], store: { put: async () => {}, del: async () => {} } });
+    await ready;
+    const a = alertItems(E);
+    const cup = a.find((x) => x.code === 'PK01010001');
+    expect(cup).toMatchObject({ name: 'Test cup', unit: 'PCS', stock: 100, near: true });
+    expect(cup!.cover).toBeCloseTo(10);
+    expect(a.find((x) => x.code === 'PK01010002')).toBeUndefined(); // overstock, not high priority
   });
 });

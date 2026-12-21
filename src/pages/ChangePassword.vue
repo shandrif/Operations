@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { api } from '@/api';
 import { auth, logout, refresh } from '@/auth';
 import ErrorBox from '@/components/ErrorBox.vue';
@@ -15,14 +15,17 @@ const done = ref(false);
 const busy = ref(false);
 
 // Optional emails. Account emails (welcome, password reset) always go out.
-const NOTIFY = [
-  { key: 'weekly', label: 'Weekly roastery report', hint: 'Sunday morning, last week in numbers' },
-  { key: 'low_stock', label: 'Low stock alert', hint: 'When a stock count puts a group under 7 days on hand' },
-  { key: 'orders', label: 'Order arrival reminder', hint: 'The day before a green bean order is due' },
+const ALL = [
+  { key: 'weekly', dept: 'roastery', label: 'Weekly roastery report', hint: 'Sunday morning, last week in numbers' },
+  { key: 'low_stock', dept: 'roastery', label: 'Low stock alert', hint: 'When a stock count puts a group under 7 days on hand' },
+  { key: 'orders', dept: 'roastery', label: 'Order arrival reminder', hint: 'The day before a green bean order is due' },
+  { key: 'wh_alerts', dept: 'inventory', label: 'Warehouse stock alert', hint: 'After each On Hand upload: items near stockout and high-priority items' },
 ] as const;
+// A manager only gets their own department's emails; the admin sees them all.
+const NOTIFY = computed(() => ALL.filter((n) => auth.user?.role === 'admin' || n.dept === auth.department?.slug));
 const notifyError = ref<string | null>(null);
 const saving = ref<string | null>(null);
-async function setNotify(key: (typeof NOTIFY)[number]['key'], box: HTMLInputElement) {
+async function setNotify(key: (typeof ALL)[number]['key'], box: HTMLInputElement) {
   const on = box.checked;
   notifyError.value = null;
   saving.value = key;
@@ -59,9 +62,9 @@ async function submit() {
   <component :is="forced ? AuthBackdrop : 'div'">
     <div>
       <PageHeader v-if="!forced" title="Account" :sub="auth.user ? `${auth.user.name} · ${auth.user.email}` : undefined" />
-      <section v-if="!forced && auth.user" class="card mb-6 max-w-[440px] p-7">
+      <section v-if="!forced && auth.user && NOTIFY.length" class="card mb-6 max-w-[440px] p-7">
         <h2 class="text-[17px] font-semibold">Email notifications</h2>
-        <p class="mt-1 mb-4 text-sm text-ink-2">Roastery emails sent to {{ auth.user.email }}</p>
+        <p class="mt-1 mb-4 text-sm text-ink-2">Emails sent to {{ auth.user.email }}</p>
         <ErrorBox :error="notifyError" />
         <label v-for="n in NOTIFY" :key="n.key" class="flex cursor-pointer items-start gap-3 border-t border-line py-3 first-of-type:border-t-0">
           <input
