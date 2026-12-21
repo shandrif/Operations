@@ -34,4 +34,13 @@ export const modules: Record<string, DepartmentModule> = {
     Home: defineAsyncComponent(() => import('./roastery/RoasteryHome.vue')),
     exportSheets: (_d, month) => import('./roastery/export').then((m) => m.roasterySheets(month)),
   },
+  inventory: {
+    sections: [
+      { key: '', label: 'Stock on hand' },
+      { key: 'mugs', label: 'Mugs' },
+      { key: 'upload', label: 'Upload report' },
+    ],
+    Home: defineAsyncComponent(() => import('./inventory/InventoryHome.vue')),
+    exportSheets: () => import('./inventory/export').then((m) => m.inventorySheets()),
+  },
 };
