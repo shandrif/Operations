@@ -14,6 +14,8 @@ and KV for sessions.
 | `src/` | Vue 3 + Tailwind v4 app: `pages/` (screens), `departments/` (one module per department), `excel.ts` (branded export) |
 | `migrations/` | D1 schema migrations |
 | `scripts/create-admin.mjs` | Creates an admin with a temporary password |
+| `scripts/import_inventory.mjs` | Loads the AI Inventory V2 artifact: its model snapshot (for KV) and the team's documents (SQL for `inv_docs`) |
+| `scripts/vendor_inventory_engine.mjs` | Wraps the artifact's app code as `src/departments/inventory/engine/artifact.js`, the engine the Inventory screens run |
 | `scripts/import_roastery.py` | Turns the roastery's Excel files into SQL that loads all history (rerunnable; replaces roastery data) |
 
 ## Commands
@@ -38,6 +40,23 @@ python3 -I scripts/import_roastery.py --production Roastery_Production_Template.
   --weekly Coffee_weekly_production_batches_SOH.xlsx --daily Daily_Roasting_Report.xlsx --out roastery.sql
 npx wrangler d1 execute hm-ops-db --remote --file roastery.sql
 ```
+
+## Inventory
+
+The Inventory screens run the AI Inventory V2 artifact's own engine (`src/departments/inventory/engine/artifact.js`,
+generated, never edited by hand) in the browser, on the model snapshot in KV (`inventory:data`) and the team's
+documents in D1 (`inv_docs`: uploads, settings, delivery plans, decisions). Every save is written to the audit log.
+
+Loading the artifact (once; `art.html` is the artifact's page, `docs.json` its database as `{"<collection>": {"<id>": data}}`):
+
+```bash
+node scripts/import_inventory.mjs --html art.html --docs docs.json --data inventory-data.json --sql inventory.sql
+npx wrangler kv key put --binding KV inventory:data --path inventory-data.json --remote
+npx wrangler d1 execute hm-ops-db --remote --file inventory.sql
+```
+
+A new version of the artifact's code: save its last `<script>` as a file, then
+`node scripts/vendor_inventory_engine.mjs artifact-app.js > src/departments/inventory/engine/artifact.js`.
 
 ## Adding a department module
 

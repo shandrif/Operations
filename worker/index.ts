@@ -27,6 +27,7 @@ import {
   type UserRow,
 } from './lib';
 import roastery from './roastery';
+import inventory from './inventory';
 import { daily, logEmail, sendMail, testMail, TEST_KINDS, type TestKind } from './notify';
 import { resetEmail, welcomeEmail } from './emails';
 
@@ -137,6 +138,7 @@ app.use('/users', requireAuth, requireAdmin);
 app.use('/audit', requireAuth);
 app.use('/overview', requireAuth, requireAdmin);
 app.route('/roastery', roastery);
+app.route('/inventory', inventory);
 
 // ---------- departments ----------
 
