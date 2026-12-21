@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { RefreshCw } from 'lucide-vue-next';
+import { RefreshCw, Upload } from 'lucide-vue-next';
+import { RouterLink } from 'vue-router';
 import { fmtDate } from '@/format';
 import ErrorBox from '@/components/ErrorBox.vue';
 import { setRole, useEngine } from './engine';
@@ -40,6 +41,7 @@ const time = (d: Date | null) => (d ? d.toLocaleTimeString('en-GB', { hour: '2-d
       <button class="btn btn-quiet btn-sm gap-2" :disabled="loading" @click="refresh()">
         <RefreshCw :size="14" :stroke-width="1.5" :class="loading ? 'animate-spin' : ''" />Refresh
       </button>
+      <RouterLink to="/d/inventory/upload" class="btn btn-sm gap-2"><Upload :size="14" :stroke-width="1.5" />Upload files</RouterLink>
     </div>
   </div>
 </template>
