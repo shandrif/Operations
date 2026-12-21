@@ -97,17 +97,17 @@ async function saveGroup() {
 }
 
 // ---------- item ----------
-const item = ref<{ id?: number; group_id: number; name: string; note: string } | null>(null);
+const item = ref<{ id?: number; group_id: number; name: string; note: string; oracle_item: string } | null>(null);
 function openItem(g: StockGroup, i?: StockItem) {
   formError.value = null;
-  item.value = i ? { id: i.id, group_id: g.id, name: i.name, note: i.note } : { group_id: g.id, name: '', note: '' };
+  item.value = i ? { id: i.id, group_id: g.id, name: i.name, note: i.note, oracle_item: i.oracle_item } : { group_id: g.id, name: '', note: '', oracle_item: '' };
 }
 async function saveItem() {
   busy.value = true;
   formError.value = null;
   try {
     const it = item.value!;
-    if (it.id) await api(`/roastery/stock/items/${it.id}`, { method: 'PATCH', body: { name: it.name, note: it.note } });
+    if (it.id) await api(`/roastery/stock/items/${it.id}`, { method: 'PATCH', body: { name: it.name, note: it.note, oracle_item: it.oracle_item } });
     else await api('/roastery/stock/items', { body: { group_id: it.group_id, name: it.name, note: it.note } });
     item.value = null;
     reload();
@@ -184,6 +184,7 @@ const groupName = (id: number) => data.value?.groups.find((g) => g.id === id)?.n
                   {{ i.name }}<Pencil :size="12" :stroke-width="1.5" class="text-ink-3 opacity-0 transition-opacity group-hover:opacity-100" />
                 </button>
                 <p v-if="i.note" class="text-[13px] text-ink-3">{{ i.note }}</p>
+                <p v-if="i.oracle_item && i.active" class="text-[13px] text-ink-3">Warehouse · {{ i.oracle_item }}</p>
               </td>
               <td class="num whitespace-nowrap">
                 {{ fmt(i.qty) }}
@@ -264,6 +265,11 @@ const groupName = (id: number) => data.value?.groups.find((g) => g.id === id)?.n
       <ErrorBox :error="formError" />
       <div class="field"><label class="label" for="in">Name</label><input id="in" v-model="item.name" class="input" required maxlength="120" /></div>
       <div class="field"><label class="label" for="io">Note</label><input id="io" v-model="item.note" class="input" maxlength="500" placeholder="Optional" /></div>
+      <div v-if="item.id" class="field">
+        <label class="label" for="ix">Oracle item code</label>
+        <input id="ix" v-model="item.oracle_item" class="input font-mono uppercase" maxlength="40" placeholder="Optional, like RM01010008" />
+        <p class="mt-1 text-[13px] text-ink-3">Each On Hand report the warehouse uploads becomes this lot's count, unless the roastery counts it later.</p>
+      </div>
       <div class="flex justify-end gap-2">
         <button type="button" class="btn btn-quiet" @click="item = null">Cancel</button>
         <button class="btn" :disabled="busy">Save</button>

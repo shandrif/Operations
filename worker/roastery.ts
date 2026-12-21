@@ -2,6 +2,7 @@ import { Hono, type Next } from 'hono';
 import { addDays, monthDays, weekStart } from './roastery-calc';
 import { audit, body, fail, requireAuth, str, type AppEnv, type Ctx } from './lib';
 import { checkLowStock } from './notify';
+import { syncBeanStock } from './bean-soh';
 import { cleanSections, type Section } from './factory-update';
 import { MATURING_DAYS, toItemUnit } from './maturing';
 import { LIMITS, RESULTS, sheetKey, uploadNew } from './samples';
@@ -273,12 +274,23 @@ r.patch('/stock/items/:id', async (c) => {
   const name = b.name !== undefined ? str(b.name, 'Name', 120) : cur.name;
   const note = b.note !== undefined ? text(b.note) : cur.note;
   const active = b.active !== undefined ? (b.active ? 1 : 0) : cur.active;
-  const it = await c.env.DB.prepare('UPDATE roastery_stock_items SET name = ?, note = ?, active = ? WHERE id = ? RETURNING *')
-    .bind(name, note, active, id)
+  // The Oracle item code whose warehouse stock becomes this lot's count; one lot per code, so nothing counts twice.
+  const oracle = b.oracle_item !== undefined ? String(b.oracle_item ?? '').trim().toUpperCase() : cur.oracle_item;
+  if (oracle && !/^[A-Z0-9-]{1,40}$/.test(oracle)) fail(400, 'Oracle item codes are letters and digits, like RM01010008.');
+  if (oracle && active) {
+    const other = await c.env.DB.prepare('SELECT name FROM roastery_stock_items WHERE oracle_item = ? AND active = 1 AND id <> ?')
+      .bind(oracle, id)
+      .first<{ name: string }>();
+    if (other) fail(409, `${oracle} is already linked to ${other.name}.`);
+  }
+  const it = await c.env.DB.prepare('UPDATE roastery_stock_items SET name = ?, note = ?, active = ?, oracle_item = ? WHERE id = ? RETURNING *')
+    .bind(name, note, active, oracle, id)
     .first();
   // Removing or putting back a lot reads as its own action in the activity log.
   const action = active === cur.active ? 'update' : active ? 'restore' : 'remove';
-  await log(c, action, 'stock item', id, { name, note, active: !!active });
+  await log(c, action, 'stock item', id, { name, note, active: !!active, oracle_item: oracle });
+  // A newly linked code takes the warehouse's latest On Hand report right away.
+  if (oracle && oracle !== cur.oracle_item) await syncBeanStock(c.env, c.get('user').id);
   return c.json({ item: it });
 });
 
