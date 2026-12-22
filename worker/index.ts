@@ -29,6 +29,7 @@ import {
 import roastery from './roastery';
 import inventory from './inventory';
 import assistant from './assistant';
+import { syncPackStock } from './pack-soh';
 import { daily, logEmail, sendMail, testMail, TEST_KINDS, type TestKind } from './notify';
 import { resetEmail, welcomeEmail } from './emails';
 
@@ -375,5 +376,7 @@ export default {
   fetch: app.fetch,
   async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext) {
     ctx.waitUntil(daily(env, new Date(event.scheduledTime)));
+    // Packaging stock from the latest On Hand report, in case an upload's own sync did not run.
+    ctx.waitUntil(syncPackStock(env, null).catch((e) => console.error('packaging stock sync failed', e)));
   },
 } satisfies ExportedHandler<Env>;

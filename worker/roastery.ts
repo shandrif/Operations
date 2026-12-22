@@ -3,6 +3,7 @@ import { addDays, monthDays, weekStart } from './roastery-calc';
 import { audit, body, fail, requireAuth, str, type AppEnv, type Ctx } from './lib';
 import { checkLowStock } from './notify';
 import { loadOverview } from './week-overview';
+import { syncPackStock } from './pack-soh';
 import { cleanSections, type Section } from './factory-update';
 import { MATURING_DAYS, toItemUnit } from './maturing';
 import { LIMITS, RESULTS, sheetKey, uploadNew } from './samples';
@@ -766,13 +767,28 @@ r.put('/packing/:date', async (c) => {
   return c.json({ ok: true, updated_at: token });
 });
 
-const MATERIAL_COLS = 'id, name, unit, low_level, active, sort_order, note';
+const MATERIAL_COLS = 'id, name, unit, low_level, active, sort_order, note, oracle_item, used_for';
 const materialBody = (b: Record<string, unknown>) => ({
   name: str(b.name, 'Name', 80),
   unit: text(b.unit, 20) || 'pcs',
   low_level: num(b.low_level, 'Low stock level'),
   note: text(b.note, 300),
+  oracle_item: oracleItem(b.oracle_item),
+  used_for: usedFor(b.used_for),
 });
+
+// The warehouse item a material is linked to: its Oracle code, or blank for a material counted by hand.
+const oracleItem = (v: unknown) => {
+  const s = text(v, 40).toUpperCase();
+  if (s && !/^[A-Z0-9-]{1,40}$/.test(s)) fail(400, 'Oracle item code: letters, digits and hyphens only.');
+  return s;
+};
+// The products a material packs: a JSON array of product ids, or "all".
+const usedFor = (v: unknown) => {
+  const x = typeof v === 'string' ? (() => { try { return JSON.parse(v); } catch { return []; } })() : v;
+  if (x === 'all') return '"all"';
+  return JSON.stringify([...new Set((Array.isArray(x) ? x : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))].sort((a, b) => a - b));
+};
 
 // Materials and their stock counts. Stock is simply the latest count.
 r.get('/pack-materials', async (c) => {
@@ -790,12 +806,13 @@ r.post('/pack-materials', async (c) => {
   const m = materialBody(await body(c));
   try {
     const row = await c.env.DB.prepare(
-      `INSERT INTO roastery_pack_materials (name, unit, low_level, note, sort_order)
-       VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM roastery_pack_materials)) RETURNING ${MATERIAL_COLS}`,
+      `INSERT INTO roastery_pack_materials (name, unit, low_level, note, oracle_item, used_for, sort_order)
+       VALUES (?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM roastery_pack_materials)) RETURNING ${MATERIAL_COLS}`,
     )
-      .bind(m.name, m.unit, m.low_level, m.note)
+      .bind(m.name, m.unit, m.low_level, m.note, m.oracle_item, m.used_for)
       .first<{ id: number }>();
     await log(c, 'create', 'packaging material', row!.id, m);
+    if (m.oracle_item) await syncPackStock(c.env, c.get('user').id);
     return c.json({ material: row }, 201);
   } catch (e) {
     if (String(e).includes('UNIQUE')) fail(409, 'A material with that name already exists.');
@@ -811,11 +828,12 @@ r.patch('/pack-materials/:id', async (c) => {
   const m = { ...materialBody({ ...before, ...b }), active: (b.active ?? before.active) ? 1 : 0 };
   try {
     const row = await c.env.DB.prepare(
-      `UPDATE roastery_pack_materials SET name = ?, unit = ?, low_level = ?, note = ?, active = ? WHERE id = ? RETURNING ${MATERIAL_COLS}`,
+      `UPDATE roastery_pack_materials SET name = ?, unit = ?, low_level = ?, note = ?, oracle_item = ?, used_for = ?, active = ? WHERE id = ? RETURNING ${MATERIAL_COLS}`,
     )
-      .bind(m.name, m.unit, m.low_level, m.note, m.active, id)
+      .bind(m.name, m.unit, m.low_level, m.note, m.oracle_item, m.used_for, m.active, id)
       .first();
     await log(c, 'update', 'packaging material', id, { before, after: m });
+    if (m.oracle_item && (m.oracle_item !== before.oracle_item || (m.active && !before.active))) await syncPackStock(c.env, c.get('user').id);
     return c.json({ material: row });
   } catch (e) {
     if (String(e).includes('UNIQUE')) fail(409, 'A material with that name already exists.');

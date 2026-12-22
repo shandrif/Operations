@@ -2,6 +2,7 @@ import { Hono, type Next } from 'hono';
 import { audit, body, fail, requireAuth, type AppEnv, type Ctx } from './lib';
 import { warehouseAlert } from './notify';
 import { cleanAlert } from './wh-alert';
+import { syncPackStock } from './pack-soh';
 
 // Inventory: the artifact's engine runs in the browser on the model snapshot (KV) and the team's documents (D1).
 // The API stores and serves them; every change is written to the audit log.
@@ -60,6 +61,8 @@ r.put('/docs/:col/:id', async (c) => {
     .run();
   // Small documents (decisions, plans, settings) are logged whole; uploads by size.
   await audit(c, 'save', `inventory_${col}`, null, c.get('deptId'), text.length <= 4000 ? { id, data: JSON.parse(text) } : { id, size: text.length });
+  // A new On Hand report updates the roastery's packaging stock linked to its item codes.
+  if (col === 'up' && id === 'oh') c.executionCtx.waitUntil(syncPackStock(c.env, user.id).catch((e) => console.error('packaging stock sync failed', e)));
   return c.json({ ok: true });
 });
 

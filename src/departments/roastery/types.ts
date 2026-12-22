@@ -105,7 +105,7 @@ export interface Maturing { today: string; days: number; products: (MaturingProd
 // ---------- packaging ----------
 export interface PackingLineRow { id: number; date: string; seq: number; product_id: number; quantity: number; roast_date: string | null; note: string }
 export interface PackingData { from: string; to: string; lines: PackingLineRow[]; days: { date: string; updated_at: string }[] }
-export interface PackMaterial { id: number; name: string; unit: string; low_level: number | null; active: number; sort_order: number; note: string }
+export interface PackMaterial { id: number; name: string; unit: string; low_level: number | null; active: number; sort_order: number; note: string; oracle_item: string; used_for: string }
 export interface PackMove { id: number; material_id: number; date: string; kind: 'received' | 'count'; quantity: number; note: string; created_at: string; created_by_name: string | null }
 export interface PackMaterialsData { materials: PackMaterial[]; moves: PackMove[] }
 
