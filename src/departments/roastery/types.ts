@@ -91,8 +91,7 @@ export function latestLevels(levels: StockLevel[]) {
 }
 
 /** Product names are long ERP names; this shortens the common prefix for tables. */
-export const shortName = (n: string) =>
-  n.replace(/^Roasted Coffee Beans\s*/i, '').replace(/^Roasted coffee\s*/i, '').replace(/^Roasted\s+/i, '').replace(/^\(([^()]*)\)\s*/, '$1 ').trim() || n;
+export { shortName } from '../../../worker/roastery-calc';
 
 // ---------- roasting batches ----------
 import type { SheetData } from '../../../worker/sheet';

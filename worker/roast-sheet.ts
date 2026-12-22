@@ -1,7 +1,7 @@
 // Reads a month's PRODUCTION UPDATES sheet into what the screens show: the columns (blends, REJECTION, IN KG
 // ROASTED, GREEN, NOTE), the day rows, the totals table (TOTAL BATCHES, TOTAL ROASTED, TOTAL GREEN, %) and the
 // totals below it (espresso, drip, ALL ROASTED ...). Every figure comes from the sheet's own cells and formulas.
-import { addr, cellInput, dayRows, parseAddr, type Cell, type SheetData, type Val } from './sheet';
+import { addr, cellInput, dayRows, evaluate, parseAddr, type Cell, type SheetData, type Val } from './sheet';
 
 export type ColKind = 'blend' | 'rejection' | 'roasted' | 'green' | 'note';
 export interface SheetCol { col: number; letter: string; label: string; kind: ColKind }
@@ -102,6 +102,29 @@ export function valueOf(data: SheetData, values: Map<string, Val>, a: string): V
   if (!c) return null;
   if (c.f != null) return values.get(a) ?? null;
   return c.v ?? null;
+}
+
+// ---------- day figures ----------
+export interface DayFigures { date: string; green: number; roasted: number; rejected: number; batches: Record<string, number> }
+
+/** Each day's green, roasted and rejected kg and its batches per blend, from the sheet's own cells and formulas. */
+export function sheetDayFigures(data: SheetData): DayFigures[] {
+  const L = readLayout(data);
+  if (!L) return [];
+  const values = evaluate(data.cells);
+  const n = (a: string) => {
+    const v = valueOf(data, values, a);
+    return typeof v === 'number' && Number.isFinite(v) ? v : 0;
+  };
+  const first = (k: ColKind, row: number) => {
+    const c = L.cols.find((x) => x.kind === k);
+    return c ? n(c.letter + row) : 0;
+  };
+  return L.days.map((d) => {
+    const batches: Record<string, number> = {};
+    for (const c of L.cols) if (c.kind === 'blend' && n(c.letter + d.row)) batches[c.label] = n(c.letter + d.row);
+    return { date: d.date, green: first('green', d.row), roasted: first('roasted', d.row), rejected: first('rejection', d.row), batches };
+  });
 }
 
 // ---------- batch sizes ----------
