@@ -76,7 +76,7 @@ const textOf = (out: any) => String(out?.response ?? out?.choices?.[0]?.message?
 
 /** The answer without its closing "Source: …" line, and that line apart. */
 export function splitSource(text: string): { answer: string; source: string | null } {
-  const m = text.match(/\n\s*\**source:?\**\s*:?\s*(.+?)\s*$/i);
+  const m = text.match(/(?:^|\n)\s*\**source:?\**\s*:?\s*(.+?)\s*$/i);
   return m ? { answer: text.slice(0, m.index).trim(), source: m[1].replace(/\*+/g, '').trim() } : { answer: text.trim(), source: null };
 }
 
@@ -97,8 +97,14 @@ export async function askAssistant(o: {
     const out = await o.ai(messages, !last);
     const wanted = last ? [] : parseToolCalls(out);
     if (!wanted.length) {
-      const text = textOf(out) || 'I could not put an answer together. Please try asking another way.';
-      return { ...splitSource(text), calls };
+      let reply = splitSource(textOf(out));
+      // The model sometimes sends only its Source line: ask once more for the answer itself.
+      if (!reply.answer) {
+        messages.push({ role: 'assistant', content: textOf(out) }, { role: 'user', content: 'Write the answer itself now, using the data above, then the Source line.' });
+        reply = splitSource(textOf(await o.ai(messages, false)));
+      }
+      if (!reply.answer) throw new Error('The model gave no answer.');
+      return { ...reply, calls };
     }
     for (const c of wanted) {
       let result: string;
@@ -130,6 +136,15 @@ const TOOLS = [
   {
     type: 'function',
     function: {
+      name: 'roastery_stock',
+      description:
+        'The Roastery stock now: every item (green beans and roasted coffee) with its group, kind (green or roasted), unit, latest count and the date counted. Use it for any question about roastery stock.',
+      parameters: { type: 'object', properties: {} },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'week_overview',
       description:
         'The Roastery weekly report for one week (Sunday to Saturday): green coffee roasted vs plan, roasted out, roast loss, batches by blend, packed output by product, days on hand per stock group, B2B progress, orders due, the 12-week trend and what needs attention.',
@@ -153,12 +168,13 @@ How to answer:
 Database notes:
 - roastery_weeks: one row per week_start (a Sunday); weekly_tons = green coffee roasted that week, planned_tons = plan, as typed by the roastery.
 - roastery_production: quantity packed per product per date; kg = quantity * roastery_products.kg_per_unit.
+- Roastery stock now: use the roastery_stock tool, not SQL. Item names differ from the words people use (for example "Drip Ethiopian" is roasted, group "Ethiopia Drip"): match on group and item names loosely, and say whether a figure is green or roasted.
 - roastery_stock_levels: stock counts per item and date; an item's current stock is its latest row. Items belong to roastery_stock_groups (kind green or roasted); days on hand = group stock / monthly_target * 30, under 7 is low.
 - roastery_orders: green bean orders (status ordered, on_the_way, arrived), eta = expected arrival.
 - roastery_b2b: per month and product, required vs completed.
 - roastery_green_samples: result approved, not_approved or pending.
 - audit_log: every change in the app (at, action, entity, details).
-- Warehouse figures are not in the database: use the Warehouse snapshot in what the person has open.
+- Warehouse figures are not in the database, so never query it for them: answer from the Warehouse snapshot in what the person has open. SOH means stock on hand. Dead stock means the snapshot's stagnant stock. If the snapshot lacks the figure, say so and point to the Warehouse screen that has it.
 
 Tables:
 ${schema}`;
@@ -205,6 +221,17 @@ r.post('/', async (c) => {
       history,
       tools: {
         query_database: async (a) => (await db.prepare(readOnlySql(a?.sql)).all()).results,
+        roastery_stock: async () =>
+          (
+            await db
+              .prepare(
+                `SELECT g.kind, g.name AS stock_group, i.name AS item, g.unit, l.quantity, l.date AS counted_on
+                 FROM roastery_stock_items i JOIN roastery_stock_groups g ON g.id = i.group_id
+                 LEFT JOIN roastery_stock_levels l ON l.item_id = i.id AND l.date = (SELECT MAX(date) FROM roastery_stock_levels WHERE item_id = i.id)
+                 WHERE i.active = 1 ORDER BY g.kind, g.sort_order, i.sort_order`,
+              )
+              .all()
+          ).results,
         week_overview: async (a) => {
           const w = /^\d{4}-\d{2}-\d{2}$/.test(a?.week ?? '') ? weekStart(a.week) : lastWeek;
           return loadOverview(db, w, today);

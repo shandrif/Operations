@@ -48,7 +48,8 @@ async function ask(q: string) {
     let warehouse = '';
     try {
       warehouse = await (await import('@/departments/inventory/export')).warehouseContext(q);
-    } catch {
+    } catch (e) {
+      console.error('warehouse snapshot failed', e);
       warehouse = 'Warehouse snapshot: not available right now.';
     }
     const history = turns.value.slice(0, -1).filter((t) => !t.error).slice(-3).map((t) => ({ q: t.q, a: t.a }));

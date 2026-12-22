@@ -54,6 +54,9 @@ describe('splitSource', () => {
     expect(splitSource('54.9 t in week 51.\n\nSource: HM data (roastery_weeks)')).toEqual({ answer: '54.9 t in week 51.', source: 'HM data (roastery_weeks)' });
     expect(splitSource('Hello')).toEqual({ answer: 'Hello', source: null });
   });
+  it('sees a reply that is only a source line as no answer', () => {
+    expect(splitSource('Source: HM data (Warehouse snapshot)')).toEqual({ answer: '', source: 'HM data (Warehouse snapshot)' });
+  });
 });
 
 describe('askAssistant', () => {
@@ -97,6 +100,17 @@ describe('askAssistant', () => {
     const r = await askAssistant({ ai, tools, system: 's', question: 'q', context: '', history: [] });
     expect(n).toBe(6);
     expect(r.answer).toBe('Done.');
+  });
+
+  it('asks again when the model gives only a source line, and gives up after that', async () => {
+    let n = 0;
+    const once: AiRun = async (messages) => {
+      n++;
+      return n === 1 ? { response: 'Source: HM data (Warehouse snapshot)' } : { response: `${messages.at(-1)!.content.startsWith('Write the answer') ? 'Mugs: 12,400 pcs.' : '?'}\nSource: HM data (Warehouse snapshot)` };
+    };
+    expect(await askAssistant({ ai: once, tools, system: 's', question: 'q', context: '', history: [] })).toMatchObject({ answer: 'Mugs: 12,400 pcs.' });
+    const never: AiRun = async () => ({ response: 'Source: General knowledge' });
+    await expect(askAssistant({ ai: never, tools, system: 's', question: 'q', context: '', history: [] })).rejects.toThrow(/no answer/);
   });
 
   it('allows 30 questions a day', () => {
