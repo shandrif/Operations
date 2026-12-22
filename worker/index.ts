@@ -28,6 +28,7 @@ import {
 } from './lib';
 import roastery from './roastery';
 import inventory from './inventory';
+import assistant from './assistant';
 import { daily, logEmail, sendMail, testMail, TEST_KINDS, type TestKind } from './notify';
 import { resetEmail, welcomeEmail } from './emails';
 
@@ -141,6 +142,9 @@ app.use('/audit', requireAuth);
 app.use('/overview', requireAuth, requireAdmin);
 app.route('/roastery', roastery);
 app.route('/inventory', inventory);
+app.use('/assistant/*', requireAuth, requireAdmin);
+app.use('/assistant', requireAuth, requireAdmin);
+app.route('/assistant', assistant);
 
 // ---------- departments ----------
 

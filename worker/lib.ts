@@ -7,6 +7,8 @@ export interface Env {
   DB: D1Database;
   KV: KVNamespace;
   ASSETS: Fetcher;
+  /** Workers AI, for the assistant. */
+  AI: Ai;
   /** Brevo API key, a Worker secret. Without it emails are skipped. */
   BREVO_API_KEY?: string;
   /** Brevo sender id (the active "Half million" sender). */
@@ -40,7 +42,7 @@ export type Ctx = Context<AppEnv>;
 
 // ---------- helpers ----------
 
-export const fail = (status: 400 | 401 | 403 | 404 | 409 | 429, message: string) => {
+export const fail = (status: 400 | 401 | 403 | 404 | 409 | 429 | 502, message: string) => {
   throw new HTTPException(status, { message });
 };
 

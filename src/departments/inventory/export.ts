@@ -119,3 +119,26 @@ export async function warehouseWeekly(): Promise<WarehouseWeekly> {
   if (stale.length) notes.push({ tone: 'neutral', text: `Not updated in over 2 days: ${stale.map((x) => `${en(x.n)} (last ${x.d})`).join(', ')}` });
   return { asOf: String(E.SNAPD()), tiles, priority, notes };
 }
+
+/** A compact Warehouse snapshot for the AI assistant: figures, notes, top priorities and items named in the question. */
+export async function warehouseContext(question: string): Promise<string> {
+  const w = await warehouseWeekly();
+  const E = engine.value!;
+  const line = (a: any) => {
+    const cov = Number.isFinite(a.covInc) ? `${Math.round(a.covInc)} d cover` : 'no use recorded';
+    return `${a.i} ${itemName(E, a.n)}: ${fmt(+a.st || 0)} ${a.u || ''} usable, ${cov}${a.incQ ? `, ${fmt(a.incQ)} incoming` : ''}, ${en(E.ST[E.stOf(a)])}, ${E.tier(E.pts(a))}`;
+  };
+  const words = question.toLowerCase().match(/[a-z0-9]{3,}/g)?.filter((x) => !STOP.has(x)) ?? [];
+  const named = words.length
+    ? (E.ITEMS as any[]).filter((a) => { const t = `${a.i} ${itemName(E, a.n)}`.toLowerCase(); return words.some((x) => t.includes(x)); }).slice(0, 25)
+    : [];
+  return [
+    `Warehouse snapshot (On Hand report of ${w.asOf}, all warehouses):`,
+    ...w.tiles.map((t) => `- ${t.label}: ${t.value == null ? '—' : fmt(t.value, t.unit === '%' ? 1 : 0)} ${t.unit} (${t.detail})`),
+    ...w.notes.map((n) => `- ${n.text}`),
+    `Top priority items (near stockout or P1 without a decision), ${w.priority.length} in all, highest first:`,
+    ...w.priority.slice(0, 25).map((x) => `- ${x.code} ${x.name}: ${fmt(x.stock)} ${x.unit}, cover ${x.cover ?? '—'} d (min ${x.min ?? '—'}), ${x.priority}, ${x.status}`),
+    ...(named.length ? ['Items matching the question:', ...named.map((a) => `- ${line(a)}`)] : []),
+  ].join('\n');
+}
+const STOP = new Set(['the', 'and', 'for', 'how', 'what', 'which', 'who', 'are', 'is', 'our', 'have', 'many', 'much', 'stock', 'items', 'item', 'warehouse', 'week', 'this', 'last', 'next', 'with', 'from', 'that', 'does', 'did', 'can', 'will', 'should', 'there', 'any', 'all', 'show', 'give', 'tell', 'about', 'left', 'need', 'level', 'levels', 'status']);

@@ -4,6 +4,7 @@ import { RouterLink, RouterView, useRoute } from 'vue-router';
 import { Activity, Building2, Download, KeyRound, LayoutGrid, LogOut, Menu, Users, X } from 'lucide-vue-next';
 import { auth, logout } from '@/auth';
 import { api, type Department } from '@/api';
+import AssistantPanel from './AssistantPanel.vue';
 
 const route = useRoute();
 const open = ref(false);
@@ -70,6 +71,7 @@ async function signOut() {
     <main class="mx-auto w-full max-w-[1440px] px-4 pt-6 pb-16 md:px-8 md:pt-8">
       <RouterView :key="route.params.slug as string" />
     </main>
+    <AssistantPanel v-if="isAdmin" />
   </div>
 </template>
 
