@@ -28,7 +28,6 @@ import {
 } from './lib';
 import roastery from './roastery';
 import inventory from './inventory';
-import { syncBeanStock } from './bean-soh';
 import { daily, logEmail, sendMail, testMail, TEST_KINDS, type TestKind } from './notify';
 import { resetEmail, welcomeEmail } from './emails';
 
@@ -372,7 +371,5 @@ export default {
   fetch: app.fetch,
   async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext) {
     ctx.waitUntil(daily(env, new Date(event.scheduledTime)));
-    // Catches an On Hand report saved before a lot was linked in a migration.
-    ctx.waitUntil(syncBeanStock(env, null).catch((e) => console.error('bean stock sync failed', e)));
   },
 } satisfies ExportedHandler<Env>;
