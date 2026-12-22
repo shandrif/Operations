@@ -41,6 +41,7 @@ const lastCount = computed(() => {
 const rows = computed(() => (data.value?.materials ?? []).filter((m) => m.active || showHidden.value).map((m) => ({ ...m, count: lastCount.value.get(m.id) ?? null })));
 const activeMaterials = computed(() => (data.value?.materials ?? []).filter((m) => m.active));
 const hiddenCount = computed(() => (data.value?.materials ?? []).length - activeMaterials.value.length);
+const isLow = (r: (typeof rows.value)[number]) => !!r.count && r.low_level != null && r.count.quantity <= r.low_level;
 
 const busy = ref(false);
 const formError = ref<string | null>(null);
@@ -59,18 +60,18 @@ async function run(fn: () => Promise<unknown>, close: () => void) {
 }
 
 // ---------- add or edit a material ----------
-const material = ref<{ id: number; name: string; unit: string; note: string; active: boolean; oracle_item: string; all: boolean; used: number[] } | null>(null);
+const material = ref<{ id: number; name: string; unit: string; low_level: string | number; note: string; active: boolean; oracle_item: string; all: boolean; used: number[] } | null>(null);
 function openMaterial(m?: PackMaterial) {
   formError.value = null;
   const ids = m ? usedIds(m) : [];
   material.value = m
-    ? { id: m.id, name: m.name, unit: m.unit, note: m.note, active: !!m.active, oracle_item: m.oracle_item, all: ids === 'all', used: ids === 'all' ? [] : ids }
-    : { id: 0, name: '', unit: 'pcs', note: '', active: true, oracle_item: '', all: false, used: [] };
+    ? { id: m.id, name: m.name, unit: m.unit, low_level: m.low_level ?? '', note: m.note, active: !!m.active, oracle_item: m.oracle_item, all: ids === 'all', used: ids === 'all' ? [] : ids }
+    : { id: 0, name: '', unit: 'pcs', low_level: '', note: '', active: true, oracle_item: '', all: false, used: [] };
 }
 const saveMaterial = () =>
   run(async () => {
     const m = material.value!;
-    const body = { name: m.name, unit: m.unit, note: m.note, active: m.active, oracle_item: m.oracle_item, used_for: m.all ? 'all' : m.used };
+    const body = { name: m.name, unit: m.unit, low_level: m.low_level === '' ? null : Number(m.low_level), note: m.note, active: m.active, oracle_item: m.oracle_item, used_for: m.all ? 'all' : m.used };
     if (m.id) await api(`/roastery/pack-materials/${m.id}`, { method: 'PATCH', body });
     else await api('/roastery/pack-materials', { body });
   }, () => (material.value = null));
@@ -105,8 +106,9 @@ const historyRows = computed(() => (data.value?.moves ?? []).filter((m) => m.mat
             </td>
             <td class="num whitespace-nowrap">
               <template v-if="r.count">
-                <span class="font-medium">{{ fmt(r.count.quantity) }}</span>
+                <span class="font-medium" :class="isLow(r) ? 'text-bad' : ''">{{ fmt(r.count.quantity) }}</span>
                 <span class="ml-1 text-[13px] text-ink-3">{{ r.unit }}</span>
+                <span v-if="isLow(r)" class="badge badge-bad ml-2">Low</span>
               </template>
               <span v-else class="text-ink-3">Waiting for the next report</span>
             </td>
@@ -126,7 +128,10 @@ const historyRows = computed(() => (data.value?.moves ?? []).filter((m) => m.mat
     <form @submit.prevent="saveMaterial">
       <ErrorBox :error="formError" />
       <div class="field"><label class="label" for="mn">Name</label><input id="mn" v-model="material.name" class="input" required maxlength="80" placeholder="For example 250 g pouch" /></div>
-      <div class="field"><label class="label" for="mu">Unit</label><input id="mu" v-model="material.unit" class="input w-32" maxlength="20" placeholder="pcs" /></div>
+      <div class="grid grid-cols-2 gap-3">
+        <div class="field"><label class="label" for="mu">Unit</label><input id="mu" v-model="material.unit" class="input" maxlength="20" placeholder="pcs" /></div>
+        <div class="field"><label class="label" for="ml">Show as low at</label><input id="ml" v-model="material.low_level" class="input" type="number" min="0" step="any" placeholder="Optional" /></div>
+      </div>
       <div class="field">
         <label class="label" for="mx">Oracle item code</label>
         <input id="mx" v-model="material.oracle_item" class="input w-56 font-mono uppercase" required maxlength="40" placeholder="For example PK01030043" />
