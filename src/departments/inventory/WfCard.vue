@@ -168,7 +168,7 @@ async function act(k: string) {
         </table>
       </div>
       <p v-if="v.ai" class="mt-3 rounded-lg px-4 py-3 text-sm" :class="v.ai.st === 'ok' ? 'bg-good-soft text-[#1f6655]' : 'bg-bad-soft text-bad'">
-        <span class="font-medium">AI analysis:</span> {{ v.ai.msg }}
+        <span class="font-medium">System analysis:</span> {{ v.ai.msg }}
         <template v-if="v.ai.val != null">
           <br />Plan value: {{ fmt(v.ai.val) }} SAR<template v-if="v.ai.earlyVal"> · value above need on arrival: {{ fmt(v.ai.earlyVal) }}</template
           ><template v-if="v.ai.hold"> · estimated extra holding cost: {{ fmt(v.ai.hold) }}</template>
