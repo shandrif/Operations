@@ -21,8 +21,6 @@
     }
   ],
   "kv_namespaces": [{ "binding": "KV", "id": "ecce7dfec0fb42c5b6c306ad14a76a4c" }],
-  // Workers AI, for the assistant (worker/assistant.ts). Billed per use beyond the daily free allowance.
-  "ai": { "binding": "AI" },
   // BREVO_API_KEY is set in the Cloudflare dashboard (Variables and Secrets), not here.
   // keep_vars stops deploys from removing variables added in the dashboard.
   "keep_vars": true,

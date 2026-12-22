@@ -7,8 +7,6 @@ export interface Env {
   DB: D1Database;
   KV: KVNamespace;
   ASSETS: Fetcher;
-  /** Workers AI, for the assistant. */
-  AI: Ai;
   /** Brevo API key, a Worker secret. Without it emails are skipped. */
   BREVO_API_KEY?: string;
   /** Brevo sender id (the active "Half million" sender). */
