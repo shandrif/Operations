@@ -7,7 +7,7 @@ export const PACK_WAREHOUSE = 'Production Main WH';
 
 export interface LinkedMaterial { id: number; name: string; oracle_item: string; last_date: string | null; last_qty: number | null }
 
-/** The counts to write: a count the roastery took after the report stays; unchanged figures are skipped. */
+/** The counts to write: an older report never replaces a newer one; unchanged figures are skipped. */
 export function planPackCounts(date: string, stock: Map<string, number>, materials: LinkedMaterial[]) {
   return materials
     .map((m) => ({ ...m, quantity: stock.get(m.oracle_item) ?? 0 }))

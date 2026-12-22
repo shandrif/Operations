@@ -777,10 +777,11 @@ const materialBody = (b: Record<string, unknown>) => ({
   used_for: usedFor(b.used_for),
 });
 
-// The warehouse item a material is linked to: its Oracle code, or blank for a material counted by hand.
+// The warehouse item a material is linked to: its Oracle code. Packaging stock only comes from the warehouse's report.
 const oracleItem = (v: unknown) => {
   const s = text(v, 40).toUpperCase();
-  if (s && !/^[A-Z0-9-]{1,40}$/.test(s)) fail(400, 'Oracle item code: letters, digits and hyphens only.');
+  if (!s) fail(400, 'Oracle item code is required: packaging stock comes from the Warehouse On Hand report.');
+  if (!/^[A-Z0-9-]{1,40}$/.test(s)) fail(400, 'Oracle item code: letters, digits and hyphens only.');
   return s;
 };
 // The products a material packs: a JSON array of product ids, or "all".
@@ -790,7 +791,7 @@ const usedFor = (v: unknown) => {
   return JSON.stringify([...new Set((Array.isArray(x) ? x : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))].sort((a, b) => a - b));
 };
 
-// Materials and their stock counts. Stock is simply the latest count.
+// Materials and their stock, which is the latest count from the Warehouse On Hand report.
 r.get('/pack-materials', async (c) => {
   const [materials, moves] = await c.env.DB.batch([
     c.env.DB.prepare(`SELECT ${MATERIAL_COLS} FROM roastery_pack_materials ORDER BY sort_order, id`),
@@ -843,36 +844,6 @@ r.patch('/pack-materials/:id', async (c) => {
 
 // Today in Saudi Arabia (UTC+3, no daylight saving), where the roastery is.
 const saudiToday = () => new Date(Date.now() + 3 * 3_600_000).toISOString().slice(0, 10);
-
-r.post('/pack-materials/:id/moves', async (c) => {
-  const id = Number(c.req.param('id'));
-  const material = await c.env.DB.prepare('SELECT id, name FROM roastery_pack_materials WHERE id = ?').bind(id).first<{ id: number; name: string }>();
-  if (!material) return fail(404, 'Material not found.');
-  const b = await body(c);
-  const kind = 'count';
-  const move = { date: date(b.date), kind, quantity: num(b.quantity, 'Quantity', { allowNull: false })!, note: text(b.note, 300) };
-  if (move.date > saudiToday()) fail(400, 'The date is in the future.');
-  const row = await c.env.DB.prepare(
-    'INSERT INTO roastery_pack_material_moves (material_id, date, kind, quantity, note, created_by) VALUES (?, ?, ?, ?, ?, ?) RETURNING id',
-  )
-    .bind(id, move.date, move.kind, move.quantity, move.note, c.get('user').id)
-    .first<{ id: number }>();
-  await log(c, 'count', 'packaging material', id, { material: material.name, ...move });
-  return c.json({ id: row!.id }, 201);
-});
-
-r.delete('/pack-moves/:id', async (c) => {
-  const id = Number(c.req.param('id'));
-  const before = await c.env.DB.prepare(
-    'SELECT m.material_id, p.name AS material, m.date, m.kind, m.quantity, m.note FROM roastery_pack_material_moves m JOIN roastery_pack_materials p ON p.id = m.material_id WHERE m.id = ?',
-  )
-    .bind(id)
-    .first();
-  if (!before) return fail(404, 'Entry not found.');
-  await c.env.DB.prepare('DELETE FROM roastery_pack_material_moves WHERE id = ?').bind(id).run();
-  await log(c, 'delete', 'packaging material entry', id, before);
-  return c.json({ ok: true });
-});
 
 // ---------- green bean samples ----------
 // Samples sent by suppliers, each with its cupping score and result. Entered by hand or uploaded from the team's sheet.

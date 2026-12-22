@@ -1,12 +1,12 @@
 <script setup lang="ts">
-// Packaging stock: the latest count of each material. Materials linked to a warehouse item (Oracle code) are counted
-// from the Warehouse's On Hand report, Production Main WH (worker/pack-soh.ts); the rest are counted by hand.
+// Packaging stock: each material is linked to a warehouse item (Oracle code) and shows its usable stock in
+// Production Main WH from the Warehouse's latest On Hand report (worker/pack-soh.ts). The roastery does not count it.
 // Each material can list the products it packs.
 import { computed, ref } from 'vue';
-import { History, Plus, Trash2 } from 'lucide-vue-next';
+import { History, Plus } from 'lucide-vue-next';
 import { api } from '@/api';
 import { useLoad } from '@/load';
-import { fmt, fmtDate, todayLocal } from '@/format';
+import { fmt, fmtDate } from '@/format';
 import ErrorBox from '@/components/ErrorBox.vue';
 import Modal from '@/components/Modal.vue';
 import { shortName, type PackMaterial, type PackMaterialsData, type PackMove, type Product } from './types';
@@ -76,41 +76,9 @@ const saveMaterial = () =>
     else await api('/roastery/pack-materials', { body });
   }, () => (material.value = null));
 
-// ---------- count: every material, or just one ----------
-const count = ref<{ date: string; max: string; only: PackMaterial | null; values: Record<number, string | number> } | null>(null);
-const countList = computed(() => (count.value?.only ? [count.value.only] : activeMaterials.value));
-function openCount(only: PackMaterial | null = null) {
-  formError.value = null;
-  const today = todayLocal(); // read on each open, so a page left open overnight still gets the right day
-  count.value = { date: today, max: today, only, values: {} };
-}
-const saveCount = () =>
-  run(async () => {
-    const c = count.value!;
-    const filled = countList.value.filter((m) => c.values[m.id] !== '' && c.values[m.id] != null);
-    if (!filled.length) throw new Error('Type at least one number.');
-    // One at a time; a count already saved drops out of the form, so pressing Save again does not save it twice.
-    const saved: string[] = [];
-    try {
-      for (const m of filled) {
-        await api(`/roastery/pack-materials/${m.id}/moves`, { body: { date: c.date, quantity: Number(c.values[m.id]), note: '' } });
-        delete c.values[m.id];
-        saved.push(m.name);
-      }
-    } catch (e) {
-      if (!saved.length) throw e;
-      await reload(); // show the counts that did save
-      throw new Error(`Saved ${saved.join(', ')}. The rest did not save: ${(e as Error).message} Press Save again for the boxes still filled in.`);
-    }
-  }, () => (count.value = null));
-
 // ---------- history ----------
 const history = ref<PackMaterial | null>(null);
 const historyRows = computed(() => (data.value?.moves ?? []).filter((m) => m.material_id === history.value?.id).slice().reverse());
-const removeMove = (id: number) => {
-  if (!confirm('Delete this count?')) return;
-  run(() => api(`/roastery/pack-moves/${id}`, { method: 'DELETE' }), () => {});
-};
 </script>
 
 <template>
@@ -118,17 +86,14 @@ const removeMove = (id: number) => {
 
   <template v-if="data">
     <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
-      <p class="max-w-2xl text-ink-2">Materials with a warehouse code update from the Warehouse's On Hand report (Production Main WH) each time it is uploaded. Count the rest by hand.</p>
-      <div class="flex flex-wrap items-center gap-2">
-        <button class="btn btn-quiet" @click="openMaterial()"><Plus :size="16" :stroke-width="1.5" />Add material</button>
-        <button v-if="activeMaterials.length" class="btn" @click="openCount()">Count stock</button>
-      </div>
+      <p class="max-w-2xl text-ink-2">Stock comes from the Warehouse's On Hand report (Production Main WH) and updates each time they upload it</p>
+      <button class="btn btn-quiet" @click="openMaterial()"><Plus :size="16" :stroke-width="1.5" />Add material</button>
     </div>
 
     <section class="card relative overflow-x-auto">
       <table class="table min-w-[560px]">
         <thead>
-          <tr><th>Material</th><th class="num">Stock</th><th>Counted on</th><th>By</th><th /></tr>
+          <tr><th>Material</th><th class="num">Stock</th><th>Report of</th><th /></tr>
         </thead>
         <tbody>
           <tr v-for="r in rows" :key="r.id" :class="r.active ? '' : 'text-ink-3'">
@@ -145,18 +110,14 @@ const removeMove = (id: number) => {
                 <span class="ml-1 text-[13px] text-ink-3">{{ r.unit }}</span>
                 <span v-if="isLow(r)" class="badge badge-bad ml-2">Low</span>
               </template>
-              <span v-else class="text-ink-3">Not counted</span>
+              <span v-else class="text-ink-3">Waiting for the next report</span>
             </td>
             <td class="whitespace-nowrap text-ink-2">{{ r.count ? fmtDate(r.count.date) : '' }}</td>
-            <td class="text-ink-3">{{ r.count ? byText(r.count) : '' }}</td>
-            <td>
-              <div class="flex items-center justify-end gap-1">
-              <button class="btn btn-quiet btn-sm" @click="openCount(r)">Count</button>
-              <button class="btn btn-quiet btn-icon btn-sm" :aria-label="`Past counts of ${r.name}`" title="Past counts" @click="history = r"><History :size="16" :stroke-width="1.5" /></button>
-              </div>
+            <td class="w-10">
+              <button class="btn btn-quiet btn-icon btn-sm" :aria-label="`Past stock of ${r.name}`" title="Past stock" @click="history = r"><History :size="16" :stroke-width="1.5" /></button>
             </td>
           </tr>
-          <tr v-if="!rows.length"><td colspan="5" class="text-ink-3">No packaging material yet. Press Add material for pouches, labels, valves, cartons and so on.</td></tr>
+          <tr v-if="!rows.length"><td colspan="4" class="text-ink-3">No packaging material yet. Press Add material and give its Oracle item code.</td></tr>
         </tbody>
       </table>
     </section>
@@ -173,8 +134,8 @@ const removeMove = (id: number) => {
       </div>
       <div class="field">
         <label class="label" for="mx">Oracle item code</label>
-        <input id="mx" v-model="material.oracle_item" class="input w-56 font-mono uppercase" maxlength="40" placeholder="Optional, for example PK01030043" />
-        <p class="mt-1 text-[13px] text-ink-3">With a code, the stock comes from the Warehouse's On Hand report</p>
+        <input id="mx" v-model="material.oracle_item" class="input w-56 font-mono uppercase" required maxlength="40" placeholder="For example PK01030043" />
+        <p class="mt-1 text-[13px] text-ink-3">The stock comes from this item in the Warehouse's On Hand report</p>
       </div>
       <fieldset class="field">
         <legend class="label">Used for</legend>
@@ -194,42 +155,18 @@ const removeMove = (id: number) => {
     </form>
   </Modal>
 
-  <Modal v-if="count" :title="count.only ? `Count ${count.only.name}` : 'Count stock'" @close="count = null">
-    <form @submit.prevent="saveCount">
-      <ErrorBox :error="formError" />
-      <div class="field"><label class="label" for="cd">Date</label><input id="cd" v-model="count.date" class="input w-44" type="date" :max="count.max" required /></div>
-      <p v-if="!count.only" class="mb-3 text-[13px] text-ink-2">Type how many you have. Leave a box empty to skip it.</p>
-      <div class="divide-y divide-line rounded-lg border border-line">
-        <div v-for="m in countList" :key="m.id" class="flex items-center gap-3 px-3 py-2">
-          <div class="min-w-0 flex-1">
-            <label :for="`c${m.id}`" class="block truncate text-sm">{{ m.name }}</label>
-            <p class="text-[13px] text-ink-3">{{ lastCount.get(m.id) ? `Last: ${fmt(lastCount.get(m.id)!.quantity)} on ${fmtDate(lastCount.get(m.id)!.date)}` : 'Not counted yet' }}</p>
-          </div>
-          <input :id="`c${m.id}`" v-model="count.values[m.id]" class="input h-9 w-28 text-right tabular-nums" type="number" min="0" step="any" inputmode="decimal" :required="!!count.only" />
-          <span class="w-10 text-[13px] text-ink-3">{{ m.unit }}</span>
-        </div>
-      </div>
-      <div class="mt-5 flex justify-end gap-2">
-        <button type="button" class="btn btn-quiet" @click="count = null">Cancel</button>
-        <button class="btn" :disabled="busy">{{ busy ? 'Saving…' : 'Save' }}</button>
-      </div>
-    </form>
-  </Modal>
-
-  <Modal v-if="history" :title="`${history.name}: past counts`" wide @close="history = null">
+  <Modal v-if="history" :title="`${history.name}: past stock`" wide @close="history = null">
     <ErrorBox :error="formError" />
     <div class="relative overflow-x-auto">
       <table class="table min-w-[480px] text-[13px]">
-        <thead><tr><th>Date</th><th class="num">Count</th><th>By</th><th>Note</th><th /></tr></thead>
+        <thead><tr><th>Report of</th><th class="num">Stock</th><th>Source</th></tr></thead>
         <tbody>
           <tr v-for="m in historyRows" :key="m.id">
             <td class="whitespace-nowrap">{{ fmtDate(m.date) }}</td>
             <td class="num">{{ fmt(m.quantity) }}<span v-if="m.kind !== 'count'" class="text-ink-3"> (delivery, not counted)</span></td>
             <td class="text-ink-3">{{ byText(m) }}</td>
-            <td class="text-ink-2">{{ m.note }}</td>
-            <td class="w-10"><button class="btn btn-quiet btn-icon btn-sm border-0" :aria-label="`Delete entry on ${fmtDate(m.date)}`" :disabled="busy" @click="removeMove(m.id)"><Trash2 :size="16" :stroke-width="1.5" /></button></td>
           </tr>
-          <tr v-if="!historyRows.length"><td colspan="5" class="text-ink-3">No counts yet</td></tr>
+          <tr v-if="!historyRows.length"><td colspan="3" class="text-ink-3">No reports yet</td></tr>
         </tbody>
       </table>
     </div>
