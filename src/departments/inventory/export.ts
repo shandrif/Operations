@@ -2,6 +2,8 @@
 import type { ExportSheet } from '@/excel';
 import { engine, refresh } from './engine';
 import { coverText, en, itemName } from './engine/labels';
+import { alertItems, type AlertItem } from './engine/alerts';
+import { fmt } from '@/format';
 
 export async function inventorySheets(): Promise<ExportSheet[]> {
   if (!engine.value) await refresh();
@@ -69,4 +71,51 @@ export async function inventorySheets(): Promise<ExportSheet[]> {
     rows: mugRows,
   };
   return [items, soh, mugs];
+}
+
+export interface WarehouseWeekly {
+  asOf: string;
+  tiles: { label: string; value: number | null; unit: string; detail: string; bad?: boolean }[];
+  priority: AlertItem[];
+  notes: { tone: 'bad' | 'neutral' | 'good'; text: string }[];
+}
+
+/** The warehouse's figures for the weekly report: the home screen's tiles and the alert email's priority list. */
+export async function warehouseWeekly(): Promise<WarehouseWeekly> {
+  if (!engine.value) await refresh();
+  const E = engine.value;
+  if (!E) throw new Error('The warehouse data could not be loaded.');
+  const its = E.scopeItems() as any[];
+  const cnt = (f: (a: any) => boolean) => its.filter(f).length;
+  const so = cnt((a) => a.so), ov = cnt((a) => a.ov), slow = cnt((a) => a.isA);
+  const lots: any[] = [];
+  its.forEach((a) => E.lotsOf(a).forEach((x: any) => lots.push(x)));
+  const expiring = lots.filter((x) => { const b = E.exBand(x); return b && ['x', 'r', 'o'].includes(b[0]); }).length;
+  const SO = E.store.cost ? E.stockVal().get(E.WHF) : null;
+  const T: number = SO?.T ?? 0;
+  const priority = alertItems(E);
+  const p1 = priority.filter((x) => x.priority === 'P1').length;
+  const stale = (E.dataSources() as any[]).filter((x) => !x.hide && !x.na && x.stale);
+  const tiles: WarehouseWeekly['tiles'] = [];
+  if (SO) {
+    const slowV: number = E.svSlow(SO);
+    tiles.push(
+      { label: 'Stock value', value: T, unit: 'SAR', detail: 'All warehouses' },
+      { label: 'Healthy stock', value: T ? ((SO.st.ok || 0) / T) * 100 : null, unit: '%', detail: 'Share of value within limits' },
+      { label: 'Tied-up capital', value: SO.exc, unit: 'SAR', detail: 'Value above maximum stock', bad: SO.exc > 0 },
+      { label: 'Stagnant stock', value: slowV, unit: 'SAR', detail: `${T ? fmt((slowV / T) * 100, 1) : 0}% of value: idle, spoiling or expired`, bad: slowV > 0 },
+    );
+  }
+  tiles.push(
+    { label: 'Stockout risk', value: so, unit: 'items', detail: 'Cover below the minimum days', bad: so > 0 },
+    { label: 'High priority', value: p1, unit: 'items', detail: 'P1 items with no decision yet', bad: p1 > 0 },
+    { label: 'Overstock', value: ov, unit: 'items', detail: `Slow movers: ${fmt(slow)}` },
+    { label: 'Expiry risk', value: expiring, unit: 'lots', detail: 'Expiring within 90 days', bad: expiring > 0 },
+  );
+  const notes: WarehouseWeekly['notes'] = [];
+  if (p1) notes.push({ tone: 'bad', text: `${fmt(p1)} high-priority items need a decision` });
+  if (so) notes.push({ tone: 'bad', text: `${fmt(so)} items are below their minimum cover` });
+  if (expiring) notes.push({ tone: 'bad', text: `${fmt(expiring)} lots expire within 90 days` });
+  if (stale.length) notes.push({ tone: 'neutral', text: `Not updated in over 2 days: ${stale.map((x) => `${en(x.n)} (last ${x.d})`).join(', ')}` });
+  return { asOf: String(E.SNAPD()), tiles, priority, notes };
 }

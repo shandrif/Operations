@@ -5,7 +5,8 @@ import { useLoad } from '@/load';
 import { modules } from '@/departments';
 import { exportWorkbook, type ExportSheet } from '@/excel';
 import { activitySheet } from '@/activity';
-import { fmtMonth, todayLocal } from '@/format';
+import { addDays, fmtDay, fmtMonth, todayLocal, weekLabel } from '@/format';
+import { buildWeeklySummary } from '@/weekly-report';
 import PageHeader from '@/components/PageHeader.vue';
 import ErrorBox from '@/components/ErrorBox.vue';
 
@@ -61,6 +62,24 @@ const fullExport = () =>
     await exportWorkbook(`Operations ${fmtMonth(month.value)}`, 'Full export, all departments', sheets);
   });
 
+// The weekly report: the leadership summary, then each live department's detail for that week.
+const lastSunday = addDays(todayLocal(), -new Date(`${todayLocal()}T00:00:00Z`).getUTCDay());
+const weekOptions = Array.from({ length: 12 }, (_, i) => addDays(lastSunday, -7 * i));
+const week = ref(weekOptions[1]);
+const weekTitleOf = (w: string) => `${weekLabel(w, true)} (${fmtDay(w)} - ${fmtDay(addDays(w, 6))})`;
+const weeklyExport = () =>
+  run('week', async () => {
+    const depts = data.value!.departments.filter((d) => d.active && modules[d.slug]);
+    const has = (slug: string) => depts.some((d) => d.slug === slug);
+    const wh = has('inventory') ? await import('@/departments/inventory/export') : null;
+    const roast = has('roastery') ? await import('@/departments/roastery/export') : null;
+    const warehouse = wh ? await wh.warehouseWeekly() : null;
+    const sheets: ExportSheet[] = [await buildWeeklySummary(week.value, todayLocal(), warehouse)];
+    if (roast) sheets.push(...(await roast.roasteryWeekSheets(week.value)));
+    if (wh) sheets.push(...(await wh.inventorySheets()));
+    await exportWorkbook(`Weekly report ${weekTitleOf(week.value)}`, 'All departments', sheets);
+  });
+
 const deptExport = (d: Department) =>
   run(`d${d.id}`, async () => {
     const sheets = modules[d.slug] ? await modules[d.slug].exportSheets(d, month.value) : [];
@@ -78,10 +97,23 @@ const deptExport = (d: Department) =>
 
   <div class="card card-pad mb-4 flex flex-wrap items-center justify-between gap-4">
     <div>
+      <h2 class="text-[17px] font-semibold">Weekly report</h2>
+      <p class="text-sm text-ink-2">One workbook for leadership: a summary of the week across Roastery and Warehouse, then each department's detail</p>
+    </div>
+    <div class="flex items-center gap-2">
+      <select v-model="week" class="input w-64" aria-label="Week">
+        <option v-for="w in weekOptions" :key="w" :value="w">{{ weekTitleOf(w) }}{{ w === lastSunday ? ', so far' : '' }}</option>
+      </select>
+      <button class="btn btn-accent" :disabled="!data || !!busy" @click="weeklyExport">{{ busy === 'week' ? 'Preparing…' : 'Export week' }}</button>
+    </div>
+  </div>
+
+  <div class="card card-pad mb-4 flex flex-wrap items-center justify-between gap-4">
+    <div>
       <h2 class="text-[17px] font-semibold">Full export</h2>
       <p class="text-sm text-ink-2">One workbook: departments, users, every live department's data for {{ fmtMonth(month) }}, and the activity log</p>
     </div>
-    <button class="btn btn-accent" :disabled="!data || !!busy || !month" @click="fullExport">{{ busy === 'all' ? 'Preparing…' : 'Export everything' }}</button>
+    <button class="btn" :disabled="!data || !!busy || !month" @click="fullExport">{{ busy === 'all' ? 'Preparing…' : 'Export everything' }}</button>
   </div>
 
   <div class="card">

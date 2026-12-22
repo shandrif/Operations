@@ -454,7 +454,7 @@ export async function roasteryWeekSheets(sunday: string): Promise<ExportSheet[]>
 
   return [
     {
-      name: 'Summary',
+      name: 'Roastery week',
       rows: summary,
       columns: [
         { header: 'Item', value: (x) => x.item, width: 38 },

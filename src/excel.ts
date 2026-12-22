@@ -13,6 +13,7 @@ export interface ExportSheet<T = any> {
   columns: ExportColumn<T>[];
   rows: T[];
   raw?: SheetData; // a sheet written cell for cell as it is, formulas and colours included, instead of rows
+  draw?: (ws: import('exceljs').Worksheet, wb: import('exceljs').Workbook) => void; // a sheet with its own layout, like the weekly report's summary
 }
 
 const INK = 'FF1D1B17';
@@ -29,6 +30,10 @@ export async function exportWorkbook(fileTitle: string, subtitle: string, sheets
   wb.created = new Date();
 
   for (const sheet of sheets) {
+    if (sheet.draw) {
+      sheet.draw(wb.addWorksheet(sheet.name.slice(0, 31), { views: [{ showGridLines: false }], properties: { tabColor: { argb: 'FF2B8A74' } } }), wb);
+      continue;
+    }
     if (sheet.raw) {
       writeRaw(wb.addWorksheet(sheet.name.replace(/[\\/?*[\]:]/g, ' ').slice(0, 31)), sheet.raw);
       continue;

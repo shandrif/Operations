@@ -20,7 +20,7 @@ export interface DayInfo { date: string; day_off: number; note: string }
 export interface Production { month: string; days: string[]; entries: Entry[]; day_info: DayInfo[] }
 
 export interface StockGroup { id: number; kind: 'green' | 'roasted'; name: string; unit: 'kg' | 'pcs'; monthly_target: number | null; sort_order: number }
-export interface StockItem { id: number; group_id: number; name: string; note: string; active: number; sort_order: number }
+export interface StockItem { id: number; group_id: number; name: string; note: string; active: number; sort_order: number; oracle_item: string }
 export interface StockLevel { item_id: number; date: string; quantity: number }
 export interface Stock { groups: StockGroup[]; items: StockItem[]; levels: StockLevel[] }
 
@@ -91,8 +91,7 @@ export function latestLevels(levels: StockLevel[]) {
 }
 
 /** Product names are long ERP names; this shortens the common prefix for tables. */
-export const shortName = (n: string) =>
-  n.replace(/^Roasted Coffee Beans\s*/i, '').replace(/^Roasted coffee\s*/i, '').replace(/^Roasted\s+/i, '').replace(/^\(([^()]*)\)\s*/, '$1 ').trim() || n;
+export { shortName } from '../../../worker/roastery-calc';
 
 // ---------- roasting batches ----------
 import type { SheetData } from '../../../worker/sheet';

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { evaluate, type SheetData } from './sheet';
-import { batchSizeChanges, batchSizes, readLayout, showNum, valueOf } from './roast-sheet';
+import { batchSizeChanges, batchSizes, readLayout, sheetDayFigures, showNum, valueOf } from './roast-sheet';
 
 // A small sheet shaped like the PRODUCTION UPDATES months.
 const sheet: SheetData = {
@@ -88,5 +88,17 @@ describe('batch sizes', () => {
     const v = evaluate(after.cells);
     expect(v.get('F4')).toBe(10 * 16 + 2 * 40);
     expect(v.get('G4')).toBe(10 * 20 + 2 * 48 + 5);
+  });
+});
+
+describe('sheetDayFigures', () => {
+  it("reads each day's green, roasted and rejected kg and the batches per blend", () => {
+    expect(sheetDayFigures(sheet)).toEqual([
+      { date: '2026-12-01', green: 305, roasted: 244, rejected: 5, batches: { 'ESPRESSO P25': 10, 'Drip Ethiopia': 2 } },
+      { date: '2026-12-02', green: 0, roasted: 0, rejected: 0, batches: {} },
+    ]);
+  });
+  it('gives nothing for a sheet without day rows', () => {
+    expect(sheetDayFigures({ ...sheet, cells: { B1: { v: 'empty' } } })).toEqual([]);
   });
 });

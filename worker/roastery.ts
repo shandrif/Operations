@@ -2,6 +2,7 @@ import { Hono, type Next } from 'hono';
 import { addDays, monthDays, weekStart } from './roastery-calc';
 import { audit, body, fail, requireAuth, str, type AppEnv, type Ctx } from './lib';
 import { checkLowStock } from './notify';
+import { loadOverview } from './week-overview';
 import { cleanSections, type Section } from './factory-update';
 import { MATURING_DAYS, toItemUnit } from './maturing';
 import { LIMITS, RESULTS, sheetKey, uploadNew } from './samples';
@@ -381,6 +382,14 @@ r.put('/weeks/:week', async (c) => {
     .run();
   await log(c, 'update', 'week', null, { week_start: w, ...f });
   return c.json({ ok: true });
+});
+
+// The weekly report's figures: roasting against plan, mix, stock cover and what needs attention (worker/week-overview.ts).
+r.get('/weeks/:week/overview', async (c) => {
+  const w = date(c.req.param('week'), 'Week');
+  if (weekStart(w) !== w) fail(400, 'Week must start on a Sunday.');
+  const today = date(c.req.query('today') ?? new Date().toISOString().slice(0, 10), 'Today');
+  return c.json({ overview: await loadOverview(c.env.DB, w, today) });
 });
 
 // Everything that happened in one week (Sunday to Saturday), for the weekly Excel export.

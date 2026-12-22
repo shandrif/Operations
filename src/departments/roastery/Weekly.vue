@@ -9,6 +9,7 @@ import { addDays, fmt, fmtDay, todayLocal, weekLabel, weekNumber } from '@/forma
 import ErrorBox from '@/components/ErrorBox.vue';
 import Modal from '@/components/Modal.vue';
 import { roasteryWeekSheets, weekExportTitle } from './export';
+import { buildWeeklySummary } from '@/weekly-report';
 import { utilisation, type Week } from './types';
 
 const { data, error, reload } = useLoad(() => api<{ weeks: Week[] }>(`/roastery/weeks?today=${todayLocal()}&from=2024-04-21`));
@@ -23,7 +24,8 @@ async function exportWeek(w: Week) {
   exportError.value = null;
   try {
     const by = auth.user!.role === 'admin' ? 'Admin export' : `Exported by ${auth.user!.name}`;
-    await exportWorkbook(weekExportTitle(w.week_start), by, await roasteryWeekSheets(w.week_start));
+    const [summary, sheets] = await Promise.all([buildWeeklySummary(w.week_start, todayLocal(), null), roasteryWeekSheets(w.week_start)]);
+    await exportWorkbook(weekExportTitle(w.week_start), by, [summary, ...sheets]);
   } catch (e) {
     exportError.value = (e as Error).message;
   } finally {
