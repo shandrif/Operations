@@ -1,7 +1,6 @@
 // Sending email through Brevo, and the roastery alerts that use it.
 import type { Env } from './lib';
 import { whAlertKey, type WhAlertItem } from './wh-alert';
-import { loadOverview } from './week-overview';
 import { daysOnHand, addDays, weekStart } from './roastery-calc';
 import {
   asTest,
@@ -17,8 +16,7 @@ import {
   type Mail,
 } from './emails';
 
-export { LOW_DAYS } from './roastery-calc';
-import { LOW_DAYS } from './roastery-calc';
+export const LOW_DAYS = 7;
 type Kind = 'notify_weekly' | 'notify_low_stock' | 'notify_orders' | 'notify_wh_alerts';
 interface To {
   email: string;
@@ -177,18 +175,46 @@ export async function weeklyReport(env: Env, today: string) {
   const deptId = await roasteryId(env);
   if (!deptId || weekStart(today) !== today) return;
   const sunday = addDays(today, -7);
+  const end = addDays(sunday, 6);
   const key = `weekly:${sunday}`;
   if (!(await claim(env, key))) return;
   try {
-    if (!(await sendToSubscribers(env, deptId, 'notify_weekly', await weeklyMail(env, today, sunday)))) await release(env, [key]);
+    if (!(await sendToSubscribers(env, deptId, 'notify_weekly', await weeklyMail(env, today, sunday, end)))) await release(env, [key]);
   } catch (e) {
     await release(env, [key]);
     throw e;
   }
 }
 
-async function weeklyMail(env: Env, today: string, sunday: string) {
-  return weeklyEmail(await loadOverview(env.DB, sunday, today), env.APP_URL);
+async function weeklyMail(env: Env, today: string, sunday: string, end: string) {
+  const db = env.DB;
+  const [out, typed, days, orders] = await db.batch([
+    db.prepare(
+      `SELECT COALESCE(SUM(p.quantity * COALESCE(pr.kg_per_unit, 0)), 0) / 1000.0 AS tons,
+              COUNT(DISTINCT CASE WHEN p.quantity > 0 THEN p.date END) AS production_days
+       FROM roastery_production p JOIN roastery_products pr ON pr.id = p.product_id WHERE p.date BETWEEN ? AND ?`,
+    ).bind(sunday, end),
+    db.prepare('SELECT weekly_tons, planned_tons, rejected_batches FROM roastery_weeks WHERE week_start = ?').bind(sunday),
+    db.prepare('SELECT COUNT(*) AS n FROM roastery_days WHERE day_off = 1 AND date BETWEEN ? AND ?').bind(sunday, end),
+    db.prepare(
+      `SELECT description, eta FROM roastery_orders WHERE eta BETWEEN ? AND ? AND status IN ('ordered', 'on_the_way') ORDER BY eta, id`,
+    ).bind(today, addDays(today, 6)),
+  ]);
+  const o = out.results[0] as { tons: number; production_days: number };
+  const w = (typed.results[0] ?? {}) as { weekly_tons?: number | null; planned_tons?: number | null; rejected_batches?: number | null };
+  const low = (await groupLevels(env)).filter((g) => g.doh != null && g.doh < LOW_DAYS).map((g) => ({ name: g.name, kind: g.kind, doh: g.doh! }));
+  return weeklyEmail({
+    url: env.APP_URL,
+    sunday,
+    output_tons: o.tons,
+    weekly_tons: w.weekly_tons ?? null,
+    planned_tons: w.planned_tons ?? null,
+    rejected_batches: w.rejected_batches ?? null,
+    production_days: o.production_days,
+    days_off: (days.results[0] as { n: number }).n,
+    low,
+    orders: orders.results as { description: string; eta: string }[],
+  });
 }
 
 export const TEST_KINDS = ['account', 'weekly', 'low_stock', 'orders'] as const;
@@ -204,7 +230,7 @@ export async function testMail(env: Env, kind: TestKind, name: string, now: Date
   if (kind === 'account') return testEmail({ name, url: env.APP_URL });
   if (kind === 'weekly') {
     const sunday = addDays(weekStart(today), -7);
-    return asTest(await weeklyMail(env, today, sunday));
+    return asTest(await weeklyMail(env, today, sunday, addDays(sunday, 6)));
   }
   if (kind === 'low_stock') {
     const ranked = (await groupLevels(env)).filter((g) => g.doh != null).sort((a, b) => a.doh! - b.doh!);

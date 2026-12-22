@@ -6,13 +6,6 @@ export function tons(quantity: number, kgPerUnit: number | null): number {
 }
 
 /** Days on hand = quantity ÷ monthly target × 30. Null when there is no target. */
-/** A product name without the "Roasted Coffee Beans" prefix every product carries. */
-export const shortName = (n: string) =>
-  n.replace(/^Roasted Coffee Beans\s*/i, '').replace(/^Roasted coffee\s*/i, '').replace(/^Roasted\s+/i, '').replace(/^\(([^()]*)\)\s*/, '$1 ').trim() || n;
-
-/** Under this many days on hand a stock group is low. */
-export const LOW_DAYS = 7;
-
 export function daysOnHand(quantity: number, monthlyTarget: number | null): number | null {
   return monthlyTarget ? (quantity / monthlyTarget) * 30 : null;
 }

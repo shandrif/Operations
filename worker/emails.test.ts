@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import type { Overview } from './week-overview';
 import { asTest, lowStockChange, lowStockEmail, orderReminderEmail, resetEmail, riyadhDate, testEmail, weeklyEmail, welcomeEmail } from './emails';
 
 const URL = 'https://ops.hmreport.com';
@@ -81,47 +80,32 @@ describe('alert emails', () => {
 });
 
 describe('weekly email', () => {
-  const ov: Overview = {
-    week: '2026-12-06', end: '2026-12-12', inProgress: false,
-    green: { tons: 55.4, source: 'typed', sheet: 55.4 }, plan: 55.8, attainment: 99.28, prevGreen: 42, change: 31.9, avg8: 41,
-    roasted: 46.536, loss: 16, batches: 1108, rejectedKg: 0, rejectedBatches: 0,
-    output: { tons: 47.0251, prev: 32 },
-    trend: [],
-    days: ['06', '07', '08', '09', '10', '11', '12'].map((d) => ({ date: `2026-12-${d}`, green: d === '11' ? 0 : 9000, roasted: 7560, off: d === '11' })),
-    blends: [{ label: 'ESPRESSO GUJI', batches: 738, share: 0.666 }],
-    products: [{ name: 'Espresso Ethiopia 1 kg', tons: 20, prev: 15 }],
-    stock: [{ name: 'Brazilian Drip', kind: 'green', unit: 'kg', qty: 2220, doh: 2.1 }],
-    b2b: null,
-    samples: { received: 0, approved: 0, notApproved: 0, pending: 0 },
-    orders: [],
-    verdict: '55.4 t of green coffee roasted, 99% of the 55.8 t plan and 32% more than last week.',
-    insights: [
-      { tone: 'bad', text: 'Brazilian Drip (green) is down to 2.1 days on hand' },
-      { tone: 'good', text: 'Highest weekly roast in 12 weeks' },
-    ],
+  const base = {
+    url: URL,
+    sunday: '2026-12-06',
+    output_tons: 47.0251,
+    weekly_tons: 55.4,
+    planned_tons: 55.8,
+    rejected_batches: 0,
+    production_days: 6,
+    days_off: 1,
+    low: [{ name: 'Brazilian Drip', kind: 'green', doh: 2.2 }],
+    orders: [{ description: '5 containers Lobo', eta: '2026-12-17' }],
   };
-  it('puts the answer in the subject and the verdict first', () => {
-    const m = weeklyEmail(ov, URL);
-    expect(m.subject).toBe('Roastery week 50: 55.4 t roasted, 99% of plan');
-    expect(m.text.split('\n')[0]).toBe('Week 50, 6 – 12 Dec 2026');
-    expect(m.text).toContain(ov.verdict);
+  it('summarises the week with its number and dates', () => {
+    const m = weeklyEmail(base);
+    expect(m.subject).toBe('Roastery Week 50 2026 (6 Dec - 12 Dec)');
+    expect(m.text).toContain('Output from daily production: 47.0 t');
+    expect(m.text).toContain('Utilisation: 99%');
+    expect(m.text).toContain('Brazilian Drip (green): 2.2 days');
+    expect(m.text).toContain('5 containers Lobo, 17 Dec 2026');
+    expect(m.html).toContain(`${URL}/d/roastery/weekly`);
   });
-  it('shows the four figures, the days, what needs attention and the mix', () => {
-    const m = weeklyEmail(ov, URL);
-    expect(m.text).toContain('Green roasted: 55.4 t, 99% of the 55.8 t plan');
-    expect(m.text).toContain('Roasted out: 46.5 t, 16.0% roast loss');
-    expect(m.text).toContain('Batches: 1,108, none rejected');
-    expect(m.text).toContain('Packed output: 47.0 t, 47% more than last week');
-    expect(m.text).toContain('Fri 11: day off');
-    expect(m.text).toContain('Needs attention\n- Brazilian Drip (green) is down to 2.1 days on hand');
-    expect(m.text).toContain('Went well\n- Highest weekly roast in 12 weeks');
-    expect(m.text).toContain('ESPRESSO GUJI: 738 batches (67%)');
-    expect(m.html).toContain(`${URL}/d/roastery/weekly?week=2026-12-06`);
-  });
-  it('reads plainly when nothing was roasted', () => {
-    const m = weeklyEmail({ ...ov, green: { tons: null, source: null, sheet: null }, plan: null, attainment: null, change: null, roasted: null, loss: null, batches: 0, verdict: 'No roasting recorded for this week yet.', insights: [] }, URL);
-    expect(m.subject).toBe('Roastery week 50: no roasting recorded');
-    expect(m.text).toContain('Green roasted: —');
+  it('shows a dash when the weekly figures were not typed in', () => {
+    const m = weeklyEmail({ ...base, weekly_tons: null, planned_tons: null, rejected_batches: null, low: [], orders: [] });
+    expect(m.text).toContain('Utilisation: —');
+    expect(m.text).toContain('Every stock group is at 7 days or more');
+    expect(m.text).toContain('No green bean orders due this week');
   });
 });
 

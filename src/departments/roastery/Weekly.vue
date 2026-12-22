@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
 import { api } from '@/api';
 import { useLoad } from '@/load';
 import { Download } from 'lucide-vue-next';
@@ -10,24 +9,10 @@ import { addDays, fmt, fmtDay, todayLocal, weekLabel, weekNumber } from '@/forma
 import ErrorBox from '@/components/ErrorBox.vue';
 import Modal from '@/components/Modal.vue';
 import { roasteryWeekSheets, weekExportTitle } from './export';
-import WeekOverview from './WeekOverview.vue';
 import { utilisation, type Week } from './types';
 
 const { data, error, reload } = useLoad(() => api<{ weeks: Week[] }>(`/roastery/weeks?today=${todayLocal()}&from=2024-04-21`));
 const weeks = computed(() => data.value?.weeks ?? []);
-// The report shows one week: ?week= from the link, else the last complete week.
-const route = useRoute();
-const router = useRouter();
-const current = computed(() => addDays(todayLocal(), -new Date(`${todayLocal()}T00:00:00Z`).getUTCDay()));
-const selected = computed(() => {
-  const q = String(route.query.week ?? '');
-  return /^\d{4}-\d{2}-\d{2}$/.test(q) && new Date(`${q}T00:00:00Z`).getUTCDay() === 0 && q <= current.value ? q : addDays(current.value, -7);
-});
-const pick = (w: string) => router.replace({ query: { ...route.query, week: w } });
-function show(w: string) {
-  pick(w);
-  window.scrollTo({ top: 0, behavior: 'smooth' });
-}
 const diff = (w: Week) => (w.weekly_tons && w.output_tons ? ((w.output_tons - w.weekly_tons) / w.weekly_tons) * 100 : null);
 
 // Export one week: summary, production by day, stock, counts, orders due and the activity log.
@@ -75,9 +60,7 @@ async function save() {
 </script>
 
 <template>
-  <WeekOverview :week="selected" :latest="current" @week="pick" />
   <ErrorBox :error="error ?? exportError" />
-  <h2 class="mb-2 text-[17px] font-medium">All weeks</h2>
   <p class="mb-4 max-w-3xl text-ink-2">
     Weeks run Sunday to Saturday. Output is worked out from daily production. Weekly tons, planned tons and rejected batches are typed in,
     as in the old weekly report. Utilisation = weekly tons ÷ planned tons. Export gives everything that happened in that week.
@@ -97,9 +80,9 @@ async function save() {
         </tr>
       </thead>
       <tbody>
-        <tr v-for="w in weeks" :key="w.week_start" :class="w.week_start === selected ? 'bg-raised/60' : ''">
+        <tr v-for="w in weeks" :key="w.week_start">
           <td class="whitespace-nowrap">
-            <button class="text-left hover:text-good" @click="show(w.week_start)">{{ weekLabel(w.week_start) }}</button> <span class="text-ink-3">{{ weekNumber(w.week_start).year }}</span>
+            {{ weekLabel(w.week_start) }} <span class="text-ink-3">{{ weekNumber(w.week_start).year }}</span>
             <p class="text-[13px] text-ink-3">{{ fmtDay(w.week_start) }} – {{ fmtDay(addDays(w.week_start, 6)) }}</p>
           </td>
           <td class="num">{{ w.output_tons ? `${fmt(w.output_tons, 1)} t` : '—' }}</td>

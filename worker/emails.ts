@@ -1,6 +1,5 @@
 // Email content and the small rules around alerts. Pure functions only, so they can be tested.
-import { LOW_DAYS, weekNumber } from './roastery-calc';
-import type { Overview, Tone } from './week-overview';
+import { addDays, utilisation, weekNumber } from './roastery-calc';
 
 export interface Mail {
   subject: string;
@@ -204,88 +203,63 @@ Green bean orders: ${o.url}/d/roastery/orders`,
   };
 }
 
-const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const dayName = (ymd: string) => `${DAY_NAMES[new Date(`${ymd}T00:00:00Z`).getUTCDay()]} ${Number(ymd.slice(8, 10))}`;
-const more = (pct: number, what: string) => `${num(Math.abs(Math.round(pct)))}% ${pct >= 0 ? 'more' : 'less'} than ${what}`;
-const DOT: Record<Tone, string> = { bad: '#c2564a', neutral: '#8a8479', good: '#2b8a74' };
+export interface WeekSummary {
+  url: string;
+  sunday: string;
+  output_tons: number;
+  weekly_tons: number | null;
+  planned_tons: number | null;
+  rejected_batches: number | null;
+  production_days: number;
+  days_off: number;
+  low: { name: string; kind: string; doh: number }[];
+  orders: { description: string; eta: string }[];
+}
 
-/** The weekly roastery report: the answer in the subject, the verdict, four figures, the days, then what needs attention. */
-export function weeklyEmail(o: Overview, url: string): Mail {
-  const { year, week } = weekNumber(o.week);
-  const sameMonth = o.week.slice(0, 7) === o.end.slice(0, 7);
-  const span = `${sameMonth ? Number(o.week.slice(8, 10)) : day(o.week)} – ${day(o.end)} ${o.end.slice(0, 4)}`;
-  const heading = `Week ${week}, ${span}`;
-  const g = o.green.tons;
-  const subject = g == null
-    ? `Roastery week ${week}: no roasting recorded`
-    : `Roastery week ${week}: ${num(g, 1)} t roasted${o.attainment != null ? `, ${num(Math.round(o.attainment))}% of plan` : ''}`;
-  const href = `${url}/d/roastery/weekly?week=${o.week}`;
-
-  const kpis = [
-    { label: 'Green roasted', value: g == null ? '—' : `${num(g, 1)} t`, detail: o.attainment != null ? `${num(Math.round(o.attainment))}% of the ${num(o.plan!, 1)} t plan` : o.plan == null ? 'no plan entered' : '' },
-    { label: 'Roasted out', value: o.roasted == null ? '—' : `${num(o.roasted, 1)} t`, detail: o.loss == null ? '' : `${num(o.loss, 1)}% roast loss` },
-    { label: 'Batches', value: num(o.batches), detail: o.rejectedKg > 0 ? `${num(o.rejectedKg)} kg rejected` : 'none rejected' },
-    { label: 'Packed output', value: `${num(o.output.tons, 1)} t`, detail: o.output.prev ? more(((o.output.tons - o.output.prev) / o.output.prev) * 100, 'last week') : '' },
+export function weeklyEmail(o: WeekSummary): Mail {
+  const { year, week } = weekNumber(o.sunday);
+  const title = `Roastery Week ${week} ${year} (${day(o.sunday)} - ${day(addDays(o.sunday, 6))})`;
+  const t = (v: number | null) => (v == null ? '—' : `${num(v, 1)} t`);
+  const u = utilisation(o.weekly_tons, o.planned_tons);
+  const figures = [
+    `Output from daily production: ${t(o.output_tons)}`,
+    `Weekly tons, as reported: ${t(o.weekly_tons)}`,
+    `Planned: ${t(o.planned_tons)}`,
+    `Utilisation: ${u == null ? '—' : `${num(u)}%`}`,
+    `Rejected batches: ${o.rejected_batches ?? '—'}`,
+    `Production days: ${o.production_days}, days off: ${o.days_off}`,
   ];
-  const max = Math.max(1, ...o.days.map((d) => d.green));
-  const shade = (v: number) => (v <= 0 ? '#f5ede3' : v / max > 0.75 ? '#84c6b2' : v / max > 0.4 ? '#c4e3d8' : '#e4f1ec');
-  const dayText = (d: Overview['days'][number]) => (d.off ? 'day off' : d.green > 0 ? `${num(d.green / 1000, 1)} t` : '—');
-  const groups: { title: string; tone: Tone }[] = [
-    { title: 'Needs attention', tone: 'bad' },
-    { title: 'Worth knowing', tone: 'neutral' },
-    { title: 'Went well', tone: 'good' },
-  ];
-  const sections = groups.map((x) => ({ ...x, items: o.insights.filter((i) => i.tone === x.tone).map((i) => i.text) })).filter((x) => x.items.length);
-  const blends = o.blends.slice(0, 5);
-  const stock = o.stock.filter((s) => s.doh != null).slice(0, 5);
+  const low = o.low.map((g) => `${g.name} (${g.kind}): ${num(g.doh, 1)} days`);
+  const orders = o.orders.map((x) => `${x.description}, ${date(x.eta)}`);
+  const lowText = low.length ? low : ['Every stock group is at 7 days or more'];
+  const orderText = orders.length ? orders : ['No green bean orders due this week'];
+  return {
+    subject: title,
+    html: layout({
+      title,
+      body:
+        list(figures.map(esc)) +
+        `<h2 style="margin:20px 0 8px;font-size:16px">Under 7 days on hand now</h2>` +
+        list(lowText.map(esc)) +
+        `<h2 style="margin:20px 0 8px;font-size:16px">Orders due this week</h2>` +
+        list(orderText.map(esc)) +
+        p('Open the weekly report to download the full week as Excel.'),
+      button: { label: 'Open the weekly report', href: `${o.url}/d/roastery/weekly` },
+      url: o.url,
+      optional: true,
+    }),
+    text: `${title}
 
-  const cell = 'padding:14px 16px;background:#faf6f0;border-radius:12px;vertical-align:top';
-  const kpiHtml = `<table role="presentation" width="100%" cellspacing="8" cellpadding="0" style="margin:4px 0;border-collapse:separate">${[0, 2]
-    .map((r) => `<tr>${kpis.slice(r, r + 2).map((k) => `<td width="50%" style="${cell}"><div style="font-size:13px;color:#6b655c">${esc(k.label)}</div><div style="font-size:26px;font-weight:600;margin-top:4px">${esc(k.value)}</div><div style="font-size:13px;color:#6b655c;margin-top:4px">${esc(k.detail)}</div></td>`).join('')}</tr>`)
-    .join('')}</table>`;
-  const daysHtml = `<table role="presentation" width="100%" cellspacing="4" cellpadding="0" style="margin:8px 0;border-collapse:separate"><tr>${o.days
-    .map((d) => `<td style="background:${shade(d.green)};border-radius:8px;padding:8px 4px;text-align:center"><div style="font-size:12px;color:#6b655c">${esc(dayName(d.date))}</div><div style="font-size:14px;font-weight:600;margin-top:2px">${esc(d.off ? 'Off' : d.green > 0 ? num(d.green / 1000, 1) : '—')}</div></td>`)
-    .join('')}</tr></table><p style="margin:0 0 16px;font-size:12px;color:#6b655c">Green coffee roasted per day, in tons, from the batch sheet</p>`;
-  const h2 = (t: string) => `<h2 style="margin:24px 0 8px;font-size:16px">${esc(t)}</h2>`;
-  const dotList = (tone: Tone, items: string[]) =>
-    `<table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 0 8px">${items
-      .map((t) => `<tr><td style="vertical-align:top;padding:7px 10px 0 0"><div style="width:8px;height:8px;border-radius:4px;background:${DOT[tone]}"></div></td><td style="padding:2px 0;line-height:1.5">${esc(t)}</td></tr>`)
-      .join('')}</table>`;
-  const barRows = (rows: { label: string; value: string; frac: number; color: string }[]) =>
-    `<table role="presentation" width="100%" cellspacing="0" cellpadding="0">${rows
-      .map((r) => `<tr><td style="padding:5px 12px 5px 0;font-size:14px">${esc(r.label)}</td><td width="35%" style="padding:5px 0;width:35%"><div style="background:#efe8de;border-radius:3px;height:6px"><div style="background:${r.color};border-radius:3px;height:6px;width:${Math.max(2, Math.round(r.frac * 100))}%"></div></div></td><td style="padding:5px 0 5px 12px;font-size:14px;text-align:right;white-space:nowrap">${esc(r.value)}</td></tr>`)
-      .join('')}</table>`;
-  const stockMax = Math.max(30, ...stock.map((s) => s.doh!));
+${figures.join('\n')}
 
-  const html = layout({
-    title: heading,
-    body:
-      `<p style="margin:0 0 12px;font-size:17px;line-height:1.5">${esc(o.verdict)}</p>` +
-      kpiHtml +
-      daysHtml +
-      sections.map((x) => h2(x.title) + dotList(x.tone, x.items)).join('') +
-      (blends.length ? h2('Blend mix') + barRows(blends.map((b) => ({ label: b.label, value: `${num(b.batches)} · ${num(Math.round(b.share * 100))}%`, frac: b.share, color: '#2b8a74' }))) : '') +
-      (stock.length ? h2('Days on hand, lowest first') + barRows(stock.map((s) => ({ label: `${s.name} (${s.kind})`, value: `${num(s.doh!, 1)} d`, frac: s.doh! / stockMax, color: s.doh! < LOW_DAYS ? '#c2564a' : '#d4b38b' }))) : ''),
-    button: { label: 'Open the weekly report', href },
-    url,
-    optional: true,
-  });
+Under 7 days on hand now:
+${lowText.map((l) => `- ${l}`).join('\n')}
 
-  const text = [
-    heading,
-    '',
-    o.verdict,
-    '',
-    ...kpis.map((k) => `${k.label}: ${k.value}${k.value !== '—' && k.detail ? `, ${k.detail}` : ''}`),
-    '',
-    ...o.days.map((d) => `${dayName(d.date)}: ${dayText(d)}`),
-    ...sections.map((x) => `\n${x.title}\n${x.items.map((i) => `- ${i}`).join('\n')}`),
-    ...(blends.length ? ['', 'Blend mix', ...blends.map((b) => `- ${b.label}: ${num(b.batches)} batches (${num(Math.round(b.share * 100))}%)`)] : []),
-    ...(stock.length ? ['', 'Days on hand, lowest first', ...stock.map((s) => `- ${s.name} (${s.kind}): ${num(s.doh!, 1)} days`)] : []),
-    '',
-    `Weekly report: ${href}`,
-  ].join('\n');
-  return { subject, html, text };
+Orders due this week:
+${orderText.map((l) => `- ${l}`).join('\n')}
+
+Download the full week as Excel from the weekly report: ${o.url}/d/roastery/weekly`,
+  };
 }
 
 // ---------- test emails (sent by the admin from the Users page) ----------
