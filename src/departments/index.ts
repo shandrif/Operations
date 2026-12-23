@@ -64,10 +64,11 @@ export const modules: Record<string, DepartmentModule> = {
       { key: '', label: 'Dashboard' },
       { key: 'prs', label: 'Pending PRs' },
       { key: 'pos', label: 'Pending POs' },
+      { key: 'meetings', label: 'Supplier meetings' },
       { key: 'uploads', label: 'Uploads' },
     ],
     Home: defineAsyncComponent(() => import('./procurement/ProcurementHome.vue')),
     exportSheets: () => import('./procurement/export').then((m) => m.procurementSheets()),
-    exportHint: 'The latest pending PRs and POs, the totals by buyer and the activity log. The month only names the file',
+    exportHint: 'The latest pending PRs and POs, the totals by buyer, supplier meetings and the activity log. The month only names the file',
   },
 };

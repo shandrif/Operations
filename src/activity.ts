@@ -32,6 +32,7 @@ export function describe(e: AuditEntry) {
   if (e.entity === 'production' && d?.date) return `${a} production for ${d.date}`;
   if (e.entity === 'stock' && d?.date) return `${a} stock on hand for ${d.date}`;
   if (e.entity === 'week' && d?.week_start) return `${a} the weekly report for the week of ${d.week_start}`;
+  if (e.entity === 'supplier meetings question') return d?.had_meetings ? 'Reported supplier meetings' : 'Reported no supplier meetings';
   if (d?.name) return `${a} ${e.entity} "${d.name}"`;
   if (d?.email) return `${a} ${e.entity} ${d.email}`;
   return `${a} ${e.entity}`;

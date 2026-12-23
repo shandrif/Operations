@@ -61,7 +61,8 @@ A new version of the artifact's code: save its last `<script>` as a file, then
 ## Procurement
 
 Each week Procurement uploads Oracle's Pending PRs and Pending POs exports (.xlsx) under Uploads. The dashboard shows the
-latest report of each and compares it with the one before. The rules (columns, days waiting, SAR rates) are in
+latest report of each and compares it with the one before. Once a week the upload also asks for supplier meetings; the notes
+are stored as the editor's document, limited to the toolbar's formatting by `worker/meetings.ts`. The rules (columns, days waiting, SAR rates) are in
 `worker/procurement-calc.ts`, with tests.
 
 ## Adding a department module

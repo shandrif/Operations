@@ -7,6 +7,7 @@ import { BlurReveal } from '@/components/ui/blur-reveal';
 import StatCard from '@/components/StatCard.vue';
 import LineChart from '@/components/LineChart.vue';
 import { AGE_BANDS, ageBands, byBuyer, changes, daysWaiting, sarTotal, toSar } from '../../../worker/procurement-calc';
+import { noMeetingsFor } from '../../../worker/meetings';
 import { NO_BUYER, NONE, type ProcurementData } from './types';
 
 const props = defineProps<{ data: ProcurementData }>();
@@ -74,6 +75,9 @@ const largestPos = computed(() =>
     .sort((a, b) => b.sar! - a.sar!)
     .slice(0, 6),
 );
+
+// ---------- supplier meetings ----------
+const noMeetings = computed(() => noMeetingsFor(props.data.answers, props.data.meetings));
 
 // ---------- week by week, once there are two report dates ----------
 const trend = computed(() => {
@@ -199,5 +203,20 @@ const buyerLink = (section: string, buyer: string) => ({ path: `/d/procurement/$
         </ul>
       </section>
     </div>
+
+    <section class="card card-pad mt-6">
+      <div class="mb-3 flex items-baseline justify-between gap-4">
+        <h2 class="text-[17px] font-semibold">Supplier meetings</h2>
+        <RouterLink to="/d/procurement/meetings" class="text-[13px] text-good hover:text-ink">All meetings</RouterLink>
+      </div>
+      <p v-if="noMeetings" class="text-ink-2" :class="data.meetings.length ? 'mb-2' : ''">No meetings this week (reports of {{ fmtDate(noMeetings) }})</p>
+      <p v-else-if="!data.meetings.length" class="text-ink-3">None recorded yet</p>
+      <ul class="divide-y divide-line">
+        <li v-for="m in data.meetings.slice(0, 3)" :key="m.id" class="grid gap-x-6 py-2.5 text-sm md:grid-cols-[240px_minmax(0,1fr)]">
+          <div><p>{{ m.supplier }}</p><p class="text-[13px] text-ink-3">{{ fmtDate(m.date) }}</p></div>
+          <p class="line-clamp-2 text-ink-2">{{ m.notes_text }}</p>
+        </li>
+      </ul>
+    </section>
   </BlurReveal>
 </template>

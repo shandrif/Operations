@@ -85,6 +85,15 @@ body {
   .badge-bad { @apply bg-bad-soft text-bad; }
   .badge-tan { @apply bg-[#f2e5d2] text-tan-ink; }
 
+  /* Written notes, the same in the editor and once saved */
+  .notes { @apply text-sm leading-[22px]; }
+  .notes > * + * { @apply mt-2; }
+  .notes h3 { @apply text-[15px] font-semibold; }
+  .notes ul { @apply list-disc pl-5; }
+  .notes ol { @apply list-decimal pl-5; }
+  .notes strong { @apply font-semibold; }
+  .notes a { @apply text-good underline underline-offset-2; }
+
   .code { @apply font-mono text-xs text-ink-3 tracking-normal; }
   .notice { @apply rounded-lg bg-good-soft text-[#1f6655] px-4 py-3 text-sm mb-4; }
   .error { @apply rounded-lg bg-bad-soft text-bad px-4 py-3 text-sm mb-4; }

@@ -1,13 +1,14 @@
-// Procurement Excel export: the latest Pending PRs and Pending POs with days waiting, and the open work per buyer.
+// Procurement Excel export: the latest Pending PRs and Pending POs with days waiting, the open work per buyer, and
+// every supplier meeting.
 import { api } from '@/api';
 import type { ExportSheet } from '@/excel';
 import { byBuyer, category, daysWaiting, toSar, type BuyerRow, type PoRow, type PrRow } from '../../../worker/procurement-calc';
-import { NO_BUYER, type ProcurementData } from './types';
+import { NO_BUYER, type Meeting, type ProcurementData } from './types';
 
 const asDate = (d: string) => new Date(`${d}T00:00:00`);
 
 export async function procurementSheets(): Promise<ExportSheet[]> {
-  const { pr, po } = await api<ProcurementData>('/procurement');
+  const { pr, po, meetings } = await api<ProcurementData>('/procurement');
   const sheets: ExportSheet[] = [];
   if (pr)
     sheets.push({
@@ -58,5 +59,16 @@ export async function procurementSheets(): Promise<ExportSheet[]> {
         { header: 'PO value in SAR', value: (r) => r.sar, format: '#,##0.00', width: 17 },
       ],
     } satisfies ExportSheet<BuyerRow>);
+  if (meetings.length)
+    sheets.push({
+      name: 'Supplier meetings',
+      rows: meetings,
+      columns: [
+        { header: 'Date', value: (m) => asDate(m.date), format: 'dd-mmm-yyyy', width: 14 },
+        { header: 'Supplier', value: (m) => m.supplier, width: 38 },
+        { header: 'Discussed', value: (m) => m.notes_text, width: 100 },
+        { header: 'Added by', value: (m) => m.created_by_name ?? '', width: 22 },
+      ],
+    } satisfies ExportSheet<Meeting>);
   return sheets;
 }
