@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import { useElementSize } from '@vueuse/core';
 
 // A quiet weekly chart: one accent line (the series that matters) and one muted comparison line.
 const props = defineProps<{
@@ -9,10 +10,14 @@ const props = defineProps<{
   mainLabel: string;
   compareLabel?: string;
   unit?: string;
+  decimals?: number; // in the hover figures, 1 unless given
   height?: number;
+  fluid?: boolean; // fill the card's width at this height, instead of keeping the 720-wide shape
 }>();
 
-const W = 720;
+const box = ref<HTMLElement | null>(null);
+const { width } = useElementSize(box);
+const W = computed(() => (props.fluid && width.value ? width.value : 720));
 const H = computed(() => props.height ?? 280);
 const pad = { t: 16, r: 16, b: 28, l: 40 };
 const max = computed(() => {
@@ -22,7 +27,7 @@ const max = computed(() => {
   return Math.ceil(m / step) * step;
 });
 const ticks = computed(() => [0, 0.25, 0.5, 0.75, 1].map((f) => Math.round(max.value * f)));
-const x = (i: number) => pad.l + (i * (W - pad.l - pad.r)) / Math.max(1, props.labels.length - 1);
+const x = (i: number) => pad.l + (i * (W.value - pad.l - pad.r)) / Math.max(1, props.labels.length - 1);
 const y = (v: number) => pad.t + (1 - v / max.value) * (H.value - pad.t - pad.b);
 
 function path(values: (number | null)[]) {
@@ -45,16 +50,16 @@ const hover = ref<number | null>(null);
 function onMove(e: MouseEvent) {
   const svg = e.currentTarget as SVGSVGElement;
   const r = svg.getBoundingClientRect();
-  const px = ((e.clientX - r.left) / r.width) * W;
-  const i = Math.round(((px - pad.l) / (W - pad.l - pad.r)) * (props.labels.length - 1));
+  const px = ((e.clientX - r.left) / r.width) * W.value;
+  const i = Math.round(((px - pad.l) / (W.value - pad.l - pad.r)) * (props.labels.length - 1));
   hover.value = i >= 0 && i < props.labels.length ? i : null;
 }
-const fmt = (v: number | null | undefined) => (v == null ? '—' : `${v.toFixed(1)}${props.unit ? ' ' + props.unit : ''}`);
+const fmt = (v: number | null | undefined) => (v == null ? '—' : `${v.toFixed(props.decimals ?? 1)}${props.unit ? ' ' + props.unit : ''}`);
 const every = computed(() => Math.ceil(props.labels.length / 7));
 </script>
 
 <template>
-  <div>
+  <div ref="box">
     <div class="mb-3 flex flex-wrap items-center gap-4 text-[13px] text-ink-2">
       <span class="flex items-center gap-2"><span class="h-0.5 w-4 rounded-full bg-good" />{{ mainLabel }}</span>
       <span v-if="compare" class="flex items-center gap-2"><span class="h-0 w-4 border-t border-dashed border-ink-3" />{{ compareLabel }}</span>
@@ -62,7 +67,7 @@ const every = computed(() => Math.ceil(props.labels.length / 7));
         {{ labels[hover] }} · {{ fmt(main[hover]) }}<template v-if="compare"> · {{ fmt(compare[hover]) }}</template>
       </span>
     </div>
-    <svg :viewBox="`0 0 ${W} ${H}`" class="w-full" :style="{ maxHeight: H + 'px' }" role="img" :aria-label="mainLabel" @mousemove="onMove" @mouseleave="hover = null">
+    <svg :viewBox="`0 0 ${W} ${H}`" class="w-full overflow-visible" :style="{ maxHeight: H + 'px' }" role="img" :aria-label="mainLabel" @mousemove="onMove" @mouseleave="hover = null">
       <g v-for="t in ticks" :key="t">
         <line :x1="pad.l" :x2="W - pad.r" :y1="y(t)" :y2="y(t)" stroke="currentColor" class="text-line" />
         <text :x="pad.l - 8" :y="y(t) + 4" text-anchor="end" class="fill-ink-3 font-mono text-[11px]">{{ t }}</text>

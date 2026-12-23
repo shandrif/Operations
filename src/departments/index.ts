@@ -9,6 +9,8 @@ export interface DepartmentModule {
   Home: Component;
   /** Sheets for the department's Excel export (also part of the admin's full export). */
   exportSheets: (department: Department, month: string) => Promise<ExportSheet[]>;
+  /** What the export holds, under its month field, where it is not the roastery's monthly set. */
+  exportHint?: string;
 }
 
 export const modules: Record<string, DepartmentModule> = {
@@ -56,5 +58,16 @@ export const modules: Record<string, DepartmentModule> = {
     ],
     Home: defineAsyncComponent(() => import('./inventory/InventoryHome.vue')),
     exportSheets: () => import('./inventory/export').then((m) => m.inventorySheets()),
+  },
+  procurement: {
+    sections: [
+      { key: '', label: 'Dashboard' },
+      { key: 'prs', label: 'Pending PRs' },
+      { key: 'pos', label: 'Pending POs' },
+      { key: 'uploads', label: 'Uploads' },
+    ],
+    Home: defineAsyncComponent(() => import('./procurement/ProcurementHome.vue')),
+    exportSheets: () => import('./procurement/export').then((m) => m.procurementSheets()),
+    exportHint: 'The latest pending PRs and POs, the totals by buyer and the activity log. The month only names the file',
   },
 };

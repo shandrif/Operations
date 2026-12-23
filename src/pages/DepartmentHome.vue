@@ -127,7 +127,7 @@ async function doExport() {
       <div class="field">
         <label class="label" for="em">Month</label>
         <input id="em" v-model="month" class="input" type="month" required />
-        <span class="hint">Production for this month, plus current stock, orders, the weekly report and the activity log</span>
+        <span class="hint">{{ mod?.exportHint ?? 'Production for this month, plus current stock, orders, the weekly report and the activity log' }}</span>
       </div>
       <div class="flex justify-end gap-2">
         <button class="btn btn-quiet" @click="showExport = false">Cancel</button>

@@ -11,6 +11,7 @@ const ACTIONS: Record<string, string> = {
   remove: 'Removed',
   restore: 'Put back',
   email: 'Emailed',
+  upload: 'Uploaded',
 };
 
 const details = (e: AuditEntry): Record<string, any> | null => {

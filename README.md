@@ -58,6 +58,12 @@ npx wrangler d1 execute hm-ops-db --remote --file inventory.sql
 A new version of the artifact's code: save its last `<script>` as a file, then
 `node scripts/vendor_inventory_engine.mjs artifact-app.js > src/departments/inventory/engine/artifact.js`.
 
+## Procurement
+
+Each week Procurement uploads Oracle's Pending PRs and Pending POs exports (.xlsx) under Uploads. The dashboard shows the
+latest report of each and compares it with the one before. The rules (columns, days waiting, SAR rates) are in
+`worker/procurement-calc.ts`, with tests.
+
 ## Adding a department module
 
 1. Add a migration in `migrations/` with the department's tables, and its API routes in `worker/`.
