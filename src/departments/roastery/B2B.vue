@@ -1,12 +1,13 @@
 <script setup lang="ts">
 // B2B: each B2B item's forecast for the month (saved as required) against what was produced (saved as completed), both typed in, as in the
 // roastery's B2B target sheet. The app works out what is left and % done.
+// Sold and stock on hand (SOH) come from the Warehouse's uploads (worker/b2b-warehouse.ts) and are read only.
 import { computed, ref, watch } from 'vue';
 import { ChevronLeft, ChevronRight } from 'lucide-vue-next';
 import { RouterLink } from 'vue-router';
 import { api } from '@/api';
 import { useLoad } from '@/load';
-import { fmt, fmtMonth, shiftMonth, todayLocal } from '@/format';
+import { fmt, fmtDate, fmtMonth, shiftMonth, todayLocal } from '@/format';
 import { b2bRows, b2bTotals, type B2BLine } from '../../../worker/b2b';
 import ErrorBox from '@/components/ErrorBox.vue';
 import type { B2BData } from './types';
@@ -37,6 +38,10 @@ const products = computed(() => data.value?.products ?? []);
 // Rows use what is typed, so what is left and % done update as you type; items with saved figures stay even if no longer B2B.
 const rows = computed(() => b2bRows(products.value, Object.fromEntries(products.value.map((p) => [p.id, lineNow(p.id)])), saved.value));
 const totals = computed(() => b2bTotals(rows.value));
+const wh = computed(() => data.value?.warehouse);
+/** A Warehouse figure for one product, or null when there is none. */
+const whOf = (f: 'sold' | 'soh', id: number) => wh.value?.[f]?.[id] ?? null;
+const whTotal = (f: 'sold' | 'soh', unit: string) => (wh.value?.[f] ? rows.value.filter((r) => r.product.unit === unit).reduce((t, r) => t + (whOf(f, r.product.id) ?? 0), 0) : null);
 const hasB2B = computed(() => products.value.some((p) => p.b2b));
 
 const same = (a: number | null, b: number | null | undefined) => a === (b ?? null);
@@ -70,7 +75,7 @@ function go(n: number) {
   typed.value = {};
   month.value = shiftMonth(month.value, n);
 }
-const num = (n: number) => fmt(n, n % 1 ? 1 : 0);
+const num = (n: number | null) => fmt(n, n && n % 1 ? 1 : 0);
 const unitLabel = (u: string) => (u === 'pcs' ? 'pieces' : u === 'L' ? 'litres' : u);
 const left = (n: number) => (n > 0 ? `${num(n)} left` : n < 0 ? `${num(-n)} over` : 'Done');
 </script>
@@ -108,9 +113,9 @@ const left = (n: number) => (n > 0 ? `${num(n)} left` : n < 0 ? `${num(-n)} over
       </div>
 
       <section class="card relative overflow-x-auto">
-        <table class="table min-w-[860px] text-[13px]">
+        <table class="table min-w-[960px] text-[13px]">
           <thead>
-            <tr><th>SKU</th><th>Item</th><th class="num w-36">Forecast</th><th class="num w-36">Produced</th><th class="num">Left</th><th class="w-44">Done</th></tr>
+            <tr><th>SKU</th><th>Item</th><th class="num w-36">Forecast</th><th class="num w-36">Produced</th><th class="num">Sold</th><th class="num" title="Stock on hand">SOH</th><th class="num">Left</th><th class="w-36">Done</th></tr>
           </thead>
           <tbody>
             <tr v-for="r in rows" :key="r.product.id">
@@ -127,6 +132,7 @@ const left = (n: number) => (n > 0 ? `${num(n)} left` : n < 0 ? `${num(-n)} over
                 <label class="sr-only" :for="`done-${r.product.id}`">Produced of {{ r.product.name }}</label>
                 <input :id="`done-${r.product.id}`" v-model="typed[r.product.id].completed" class="input h-8 w-28 text-right tabular-nums" type="number" min="0" step="any" inputmode="decimal" placeholder="—" />
               </td>
+              <td v-for="f in (['sold', 'soh'] as const)" :key="f" class="num" :class="whOf(f, r.product.id) == null ? 'text-ink-3' : ''">{{ num(whOf(f, r.product.id)) }}</td>
               <td class="num whitespace-nowrap">
                 <span v-if="r.remaining != null" :class="r.remaining < 0 ? 'text-good' : r.remaining > 0 ? '' : 'text-ink-3'">{{ left(r.remaining) }}</span>
                 <span v-else class="text-ink-3">—</span>
@@ -146,12 +152,20 @@ const left = (n: number) => (n > 0 ? `${num(n)} left` : n < 0 ? `${num(-n)} over
               <td class="border-t border-line-strong">Total in {{ unitLabel(t.unit) }}</td>
               <td class="num border-t border-line-strong">{{ num(t.required) }}</td>
               <td class="num border-t border-line-strong">{{ num(t.completed) }}</td>
+              <td class="num border-t border-line-strong">{{ num(whTotal('sold', t.unit)) }}</td>
+              <td class="num border-t border-line-strong">{{ num(whTotal('soh', t.unit)) }}</td>
               <td class="num border-t border-line-strong whitespace-nowrap">{{ left(t.remaining) }}</td>
               <td class="border-t border-line-strong tabular-nums">{{ t.pct == null ? '' : `${fmt(t.pct, 0)}%` }}</td>
             </tr>
           </tfoot>
         </table>
         <p class="border-t border-line px-4 py-3 text-[13px] text-ink-3">Forecast is the month's B2B target; produced is how many are done. Left is forecast minus produced. In the totals, extra pieces on one item do not count towards another item's target.</p>
+        <p class="px-4 pb-3 text-[13px] text-ink-3">
+          Sold and SOH come from the Warehouse.
+          {{ wh?.sold_to ? `Sold is B2B sales up to ${fmtDate(wh.sold_to)}, after returns.` : 'The Warehouse has not uploaded B2B sales for this month.' }}
+          {{ wh?.soh_date ? `SOH is usable stock in all warehouses, report of ${fmtDate(wh.soh_date)}.` : month === thisMonth ? 'There is no On Hand report yet.' : 'SOH shows for the current month only.' }}
+        </p>
+        <p v-if="wh?.unmatched.length" class="px-4 pb-3 text-[13px] text-bad">Sold but not matched to any item, so not counted above: {{ wh.unmatched.map((u) => `${u.name} (${num(u.quantity)})`).join(', ') }}</p>
       </section>
     </template>
   </template>

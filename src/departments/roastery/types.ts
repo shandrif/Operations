@@ -153,10 +153,12 @@ export interface Downtime {
 }
 export interface MaintenanceData { jobs: MaintJob[]; downtime: Downtime[]; machines: string[] }
 
+import type { B2BWarehouse } from '../../../worker/b2b-warehouse';
 export interface B2BData {
   month: string;
   products: { id: number; code: string; name: string; unit: 'kg' | 'pcs' | 'L'; b2b: number; active: number }[];
   lines: { product_id: number; required: number | null; completed: number | null; updated_at: string }[];
+  warehouse: B2BWarehouse;
 }
 
 export interface OvertimeLine { id: number; name: string; employee_id: string; date: string; hours: number; reason: string; created_by_name: string | null }

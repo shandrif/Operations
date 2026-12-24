@@ -4,6 +4,7 @@ import { audit, body, fail, requireAuth, str, type AppEnv, type Ctx } from './li
 import { checkLowStock } from './notify';
 import { loadOverview } from './week-overview';
 import { syncPackStock } from './pack-soh';
+import { b2bWarehouse } from './b2b-warehouse';
 import { cleanSections, type Section } from './factory-update';
 import { MATURING_DAYS, toItemUnit } from './maturing';
 import { LIMITS, RESULTS, sheetKey, uploadNew } from './samples';
@@ -1080,10 +1081,11 @@ const monthParam = (v: unknown) => {
 r.get('/b2b', async (c) => {
   const month = monthParam(c.req.query('month'));
   const [products, lines] = await c.env.DB.batch([
-    c.env.DB.prepare('SELECT id, code, name, unit, b2b, active FROM roastery_products ORDER BY sort_order, id'),
+    c.env.DB.prepare('SELECT id, code, old_code, name, unit, b2b, active FROM roastery_products ORDER BY sort_order, id'),
     c.env.DB.prepare('SELECT product_id, required, completed, updated_at FROM roastery_b2b WHERE month = ?').bind(month),
   ]);
-  return c.json({ month, products: products.results, lines: lines.results });
+  const warehouse = await b2bWarehouse(c.env.DB, products.results as any[], month, saudiToday().slice(0, 7));
+  return c.json({ month, products: products.results, lines: lines.results, warehouse });
 });
 
 // Saves the required and completed figures typed for a month. Only the items sent change; both empty clears the item.

@@ -181,7 +181,7 @@ async function samplesSheet(from: string, to: string): Promise<ExportSheet> {
   };
 }
 
-/** B2B items: the month's target (forecast) against produced, what is left and % done. */
+/** B2B items: the month's target (forecast) against produced, the Warehouse's sold and stock on hand, what is left and % done. */
 async function b2bSheet(month: string): Promise<ExportSheet> {
   const d = await api<B2BData>(`/roastery/b2b?month=${month}`);
   const lines = Object.fromEntries(d.lines.map((l) => [l.product_id, { required: l.required, completed: l.completed }]));
@@ -195,6 +195,8 @@ async function b2bSheet(month: string): Promise<ExportSheet> {
       { header: 'Unit', value: (r) => r.product.unit, width: 7 },
       { header: 'Forecast', value: (r) => r.required, format: (r) => whole(r.required), width: 12 },
       { header: 'Produced', value: (r) => r.completed, format: (r) => whole(r.completed), width: 12 },
+      { header: 'Sold', value: (r) => d.warehouse.sold?.[r.product.id] ?? null, format: '#,##0.##', width: 12 },
+      { header: 'SOH', value: (r) => d.warehouse.soh?.[r.product.id] ?? null, format: '#,##0.##', width: 12 },
       { header: 'Left', value: (r) => r.remaining, format: (r) => whole(r.remaining), width: 12 },
       { header: '% done', value: (r) => (r.pct == null ? null : Math.round(r.pct * 10) / 10), format: '0.0', width: 9 },
     ],
