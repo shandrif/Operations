@@ -159,7 +159,7 @@ const formProducts = computed(() => (products.data.value?.products ?? []).filter
           <span class="w-8 text-[13px] text-ink-3">{{ p.unit }}</span>
         </div>
       </div>
-      <div class="sticky bottom-0 -mx-5 -mb-5 mt-5 flex justify-end gap-2 border-t border-line bg-card px-5 py-4">
+      <div class="sticky -bottom-5 -mx-5 -mb-5 mt-5 flex justify-end gap-2 border-t border-line bg-card px-5 py-4">
         <button type="button" class="btn btn-quiet" @click="editing = false">Cancel</button>
         <button class="btn" :disabled="busy">{{ busy ? 'Saving…' : 'Save day' }}</button>
       </div>

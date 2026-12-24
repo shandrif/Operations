@@ -237,7 +237,7 @@ const groupName = (id: number) => data.value?.groups.find((g) => g.id === id)?.n
           </template>
         </div>
       </div>
-      <div class="sticky bottom-0 -mx-5 -mb-5 flex justify-end gap-2 border-t border-line bg-card px-5 py-4">
+      <div class="sticky -bottom-5 -mx-5 -mb-5 flex justify-end gap-2 border-t border-line bg-card px-5 py-4">
         <button type="button" class="btn btn-quiet" @click="counting = false">Cancel</button>
         <button class="btn" :disabled="busy">{{ busy ? 'Saving…' : 'Save count' }}</button>
       </div>

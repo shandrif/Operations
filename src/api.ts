@@ -46,11 +46,14 @@ export class ApiError extends Error {
 }
 
 export async function api<T = unknown>(path: string, options: { method?: string; body?: unknown } = {}): Promise<T> {
+  // fetch itself only fails when no answer came back: offline, or the connection dropped.
   const res = await fetch(`/api${path}`, {
     method: options.method ?? (options.body ? 'POST' : 'GET'),
     headers: options.body ? { 'Content-Type': 'application/json' } : undefined,
     body: options.body ? JSON.stringify(options.body) : undefined,
     credentials: 'same-origin',
+  }).catch(() => {
+    throw new ApiError(0, 'No connection to the server. Check your internet and try again.');
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new ApiError(res.status, (data as { error?: string }).error ?? `Request failed (${res.status})`);

@@ -23,7 +23,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
           <h2 class="text-[17px] font-semibold">{{ props.title }}</h2>
           <button class="btn btn-quiet btn-icon btn-sm border-0" aria-label="Close" @click="emit('close')"><X :size="16" :stroke-width="1.5" /></button>
         </div>
-        <div class="overflow-y-auto p-5"><slot /></div>
+        <div class="overflow-y-auto rounded-b-[inherit] p-5"><slot /></div>
       </div>
     </div>
   </Teleport>

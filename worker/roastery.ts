@@ -593,7 +593,7 @@ r.post('/machines', async (c) => {
     await log(c, 'create', 'machine', row!.id, m);
     return c.json({ machine: row }, 201);
   } catch (e) {
-    if (String(e).includes('UNIQUE')) fail(409, 'A machine with that name already exists.');
+    if (String(e).includes('UNIQUE')) fail(409, `${m.name} is already in the list.`);
     throw e;
   }
 });
@@ -613,7 +613,7 @@ r.patch('/machines/:id', async (c) => {
     await log(c, 'update', 'machine', id, { before, after: m });
     return c.json({ machine: row });
   } catch (e) {
-    if (String(e).includes('UNIQUE')) fail(409, 'A machine with that name already exists.');
+    if (String(e).includes('UNIQUE')) fail(409, `${m.name} is already in the list.`);
     throw e;
   }
 });

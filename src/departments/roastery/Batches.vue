@@ -160,7 +160,7 @@ async function saveSizes() {
           </tbody>
         </table>
       </div>
-      <div class="sticky bottom-0 -mx-5 -mb-5 mt-5 flex justify-end gap-2 border-t border-line bg-card px-5 py-4">
+      <div class="sticky -bottom-5 -mx-5 -mb-5 mt-5 flex justify-end gap-2 border-t border-line bg-card px-5 py-4">
         <button type="button" class="btn btn-quiet" @click="sizes = null">Cancel</button>
         <button class="btn" :disabled="sizeBusy">{{ sizeBusy ? 'Saving…' : 'Save batch sizes' }}</button>
       </div>
