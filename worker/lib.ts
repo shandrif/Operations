@@ -24,6 +24,8 @@ export interface UserRow {
   password_hash: string;
   role: 'admin' | 'manager';
   department_id: number | null;
+  /** JSON list of the tabs a staff account may open; null for admins and managers, who are not limited. */
+  sections: string | null;
   active: number;
   must_change_password: number;
   last_login_at: string | null;
@@ -51,6 +53,7 @@ export function publicUser(u: UserRow) {
     name: u.name,
     role: u.role,
     department_id: u.department_id,
+    sections: u.sections ? (JSON.parse(u.sections) as string[]) : null,
     active: !!u.active,
     must_change_password: !!u.must_change_password,
     last_login_at: u.last_login_at,
@@ -125,7 +128,7 @@ export async function requireAdmin(c: Ctx, next: Next) {
   await next();
 }
 
-/** Department ids the current user may see: all for admin, their own for a manager. */
+/** Department ids the current user may see: all for admin, their own for a manager or staff. */
 export function canSeeDepartment(c: Ctx, departmentId: number) {
   const u = c.get('user');
   return u.role === 'admin' || u.department_id === departmentId;

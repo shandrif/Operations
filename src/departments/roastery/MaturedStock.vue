@@ -5,6 +5,7 @@ import { RouterLink } from 'vue-router';
 import { api } from '@/api';
 import { useLoad } from '@/load';
 import { fmt, fmtDate } from '@/format';
+import { canOpen } from '@/auth';
 import ErrorBox from '@/components/ErrorBox.vue';
 import StatCard from '@/components/StatCard.vue';
 import { MATURING_DAYS } from '../../../worker/maturing';
@@ -87,7 +88,7 @@ const negative = 'The count is lower than the coffee still maturing. Check with 
       <p v-else class="px-5 py-4 text-ink-3">Nothing is maturing now. Production of linked products shows here for {{ MATURING_DAYS }} days.</p>
       <p v-if="mat.data.value.unlinked.length" class="border-t border-line px-5 py-3 text-[13px] text-ink-2">
         Not counted here, because they are not linked to a stock item: {{ mat.data.value.unlinked.join('; ') }}.
-        Link them in <RouterLink to="/d/roastery/products" class="text-good hover:text-ink">Products</RouterLink>.
+        <template v-if="canOpen('products')">Link them in <RouterLink to="/d/roastery/products" class="text-good hover:text-ink">Products</RouterLink>.</template>
       </p>
     </section>
   </template>

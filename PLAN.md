@@ -68,6 +68,7 @@ Cloudflare Worker  ── auth, roles, API, Excel export
 |---|---|
 | **Admin** | Sees every department and all data, manages departments and users, exports everything |
 | **Department manager** | One account per department; does that department's work, with its own dashboard and export |
+| **Roastery staff** | Opens and edits only the tabs the admin ticks; no dashboard, full export or activity log |
 
 The API enforces these rules on every request, not only the UI. Login is built
 into the app: email and password (hashed with PBKDF2), sessions in KV, a
@@ -140,7 +141,7 @@ The new app will use its own resources (`hm-ops` Worker, `hm-ops-db` D1,
 | Language | English |
 | Login | Built into the app (email and password) |
 | Devices | Mainly laptop or PC, also phone, so the layout is responsive |
-| Accounts | Admin, plus one manager account per department |
+| Accounts | Admin, one manager account per department, and Roastery staff limited to their tabs |
 
 ## 8. Status
 

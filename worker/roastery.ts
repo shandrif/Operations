@@ -1,6 +1,7 @@
 import { Hono, type Next } from 'hono';
 import { addDays, monthDays, weekStart } from './roastery-calc';
 import { audit, body, fail, requireAuth, str, type AppEnv, type Ctx } from './lib';
+import { staffMay } from './access';
 import { checkLowStock } from './notify';
 import { loadOverview } from './week-overview';
 import { syncPackStock } from './pack-soh';
@@ -33,11 +34,12 @@ const text = (v: unknown, max = 500) => (typeof v === 'string' ? v.trim().slice(
 const UNITS = ['kg', 'pcs', 'L'];
 const STATUSES = ['ordered', 'on_the_way', 'arrived', 'cancelled'];
 
-// Admin, or the manager of the Roastery department. Anyone else sees nothing.
+// Admin, or the manager of the Roastery department. Its staff only reach their own tabs. Anyone else sees nothing.
 r.use('*', requireAuth, async (c: Ctx, next: Next) => {
   const dept = await c.env.DB.prepare("SELECT id FROM departments WHERE slug = 'roastery'").first<{ id: number }>();
   const u = c.get('user');
   if (!dept || (u.role !== 'admin' && u.department_id !== dept.id)) return fail(404, 'Not found.');
+  if (u.sections && !staffMay(JSON.parse(u.sections), c.req.method, c.req.path)) return fail(403, 'Your account does not include this.');
   c.set('deptId', dept.id);
   await next();
 });
@@ -433,7 +435,8 @@ r.get('/weeks/:week/report', async (c) => {
     day_info: days.results,
     stock: { groups: groups.results, items: items.results, counts: counts.results, before: before.results, at_end: atEnd.results },
     orders: orders.results,
-    activity: activity.results,
+    // The activity log covers every tab, so staff do not get it.
+    activity: c.get('user').sections ? null : activity.results,
   });
 });
 

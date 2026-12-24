@@ -59,7 +59,8 @@ export interface WeekReport {
   day_info: DayInfo[];
   stock: { groups: StockGroup[]; items: StockItem[]; counts: StockLevel[]; before: StockLevel[]; at_end: StockLevel[] };
   orders: Order[];
-  activity: AuditEntry[];
+  /** null for staff, who do not see the activity log. */
+  activity: AuditEntry[] | null;
 }
 
 export interface Summary {

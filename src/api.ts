@@ -4,6 +4,8 @@ export interface User {
   name: string;
   role: 'admin' | 'manager';
   department_id: number | null;
+  /** The tabs a staff account may open; null for admins and managers, who are not limited. */
+  sections: string[] | null;
   active: boolean;
   must_change_password: boolean;
   last_login_at: string | null;

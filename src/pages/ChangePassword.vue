@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { api } from '@/api';
-import { auth, logout, refresh } from '@/auth';
+import { auth, canOpen, logout, refresh } from '@/auth';
 import ErrorBox from '@/components/ErrorBox.vue';
 import AuthBackdrop from '@/components/AuthBackdrop.vue';
 import PageHeader from '@/components/PageHeader.vue';
@@ -16,13 +16,13 @@ const busy = ref(false);
 
 // Optional emails. Account emails (welcome, password reset) always go out.
 const ALL = [
-  { key: 'weekly', dept: 'roastery', label: 'Weekly roastery report', hint: 'Sunday morning, last week in numbers' },
-  { key: 'low_stock', dept: 'roastery', label: 'Low stock alert', hint: 'When a stock count puts a group under 7 days on hand' },
-  { key: 'orders', dept: 'roastery', label: 'Order arrival reminder', hint: 'The day before a green bean order is due' },
-  { key: 'wh_alerts', dept: 'inventory', label: 'Warehouse stock alert', hint: 'After each On Hand upload: items near stockout and high-priority items' },
+  { key: 'weekly', dept: 'roastery', tab: 'weekly', label: 'Weekly roastery report', hint: 'Sunday morning, last week in numbers' },
+  { key: 'low_stock', dept: 'roastery', tab: 'stock', label: 'Low stock alert', hint: 'When a stock count puts a group under 7 days on hand' },
+  { key: 'orders', dept: 'roastery', tab: 'orders', label: 'Order arrival reminder', hint: 'The day before a green bean order is due' },
+  { key: 'wh_alerts', dept: 'inventory', tab: '', label: 'Warehouse stock alert', hint: 'After each On Hand upload: items near stockout and high-priority items' },
 ] as const;
-// A manager only gets their own department's emails; the admin sees them all.
-const NOTIFY = computed(() => ALL.filter((n) => auth.user?.role === 'admin' || n.dept === auth.department?.slug));
+// A manager only gets their own department's emails, staff those about their tabs; the admin sees them all.
+const NOTIFY = computed(() => ALL.filter((n) => auth.user?.role === 'admin' || (n.dept === auth.department?.slug && canOpen(n.tab))));
 const notifyError = ref<string | null>(null);
 const saving = ref<string | null>(null);
 async function setNotify(key: (typeof ALL)[number]['key'], box: HTMLInputElement) {

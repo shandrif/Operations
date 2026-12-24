@@ -1,5 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router';
-import { auth } from './auth';
+import { auth, canOpen, homePath } from './auth';
 
 const router = createRouter({
   history: createWebHistory(),
@@ -15,9 +15,10 @@ const router = createRouter({
   ],
 });
 
-// Managers have no admin pages: send them to their department.
+// Managers have no admin pages: send them to their department. Staff only have their tabs and their account.
 router.beforeEach((to) => {
-  if (auth.user && to.meta.admin && auth.user.role !== 'admin') return `/d/${auth.department?.slug ?? ''}`;
+  if (auth.user && to.meta.admin && auth.user.role !== 'admin') return homePath(auth.user, auth.department);
+  if (auth.user?.sections && (to.path === '/activity' || (to.params.slug && !canOpen(String(to.params.section ?? ''))))) return homePath(auth.user, auth.department);
 });
 
 // After a deploy, a page opened earlier asks for screen files that no longer exist: load the new version instead.

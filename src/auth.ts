@@ -7,6 +7,13 @@ export const auth = reactive({
   loading: true,
 });
 
+/** Where this user starts: the overview, their department, or for staff their first tab. */
+export const homePath = (user: User, department: Department | null) =>
+  user.role === 'admin' ? '/' : `/d/${department?.slug ?? ''}${user.sections ? `/${user.sections[0]}` : ''}`;
+
+/** Staff only open the tabs they were given; everyone else opens all of them. */
+export const canOpen = (section: string) => !auth.user?.sections || auth.user.sections.includes(section);
+
 export async function refresh() {
   try {
     const r = await api<{ user: User; department: Department | null }>('/auth/me');

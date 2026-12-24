@@ -3,6 +3,7 @@ import { computed, ref } from 'vue';
 import { api, fmtDateTime, type Department, type User } from '@/api';
 import { auth } from '@/auth';
 import { useLoad } from '@/load';
+import { modules } from '@/departments';
 import PageHeader from '@/components/PageHeader.vue';
 import ErrorBox from '@/components/ErrorBox.vue';
 import Modal from '@/components/Modal.vue';
@@ -13,7 +14,11 @@ const secret = ref<{ name: string; email: string; password: string; emailed: boo
 const error = ref<string | null>(null);
 
 const editing = ref<User | 'new' | null>(null);
-const form = ref({ name: '', email: '', role: 'manager' as 'admin' | 'manager', department_id: '' as string | number });
+const form = ref({ name: '', email: '', role: 'manager' as 'admin' | 'manager' | 'staff', department_id: '' as string | number, sections: [] as string[] });
+// Staff are Roastery only. The dashboard shows every tab's figures, so it cannot be given.
+const TABS = modules.roastery.sections.filter((s) => s.key);
+const tabNames = (keys: string[]) => TABS.filter((t) => keys.includes(t.key)).map((t) => t.label).join(', ');
+const roasteryId = computed(() => depts.data.value?.departments.find((d) => d.slug === 'roastery')?.id);
 const formError = ref<string | null>(null);
 const busy = ref(false);
 const free = computed(() =>
@@ -23,7 +28,7 @@ const free = computed(() =>
 function open(u: User | 'new') {
   editing.value = u;
   formError.value = null;
-  form.value = u === 'new' ? { name: '', email: '', role: 'manager', department_id: '' } : { name: u.name, email: u.email, role: u.role, department_id: u.department_id ?? '' };
+  form.value = u === 'new' ? { name: '', email: '', role: 'manager', department_id: '', sections: [] } : { name: u.name, email: u.email, role: u.sections ? 'staff' : u.role, department_id: u.department_id ?? '', sections: [...(u.sections ?? [])] };
 }
 
 async function save() {
@@ -31,15 +36,23 @@ async function save() {
   formError.value = null;
   try {
     const u = editing.value;
+    const f = form.value;
+    if (f.role === 'staff' && !f.sections.length) throw new Error('Choose at least one tab.');
     if (u === 'new') {
       const r = await api<{ user: User; temporary_password: string; emailed: boolean }>('/users', {
-        body: { ...form.value, department_id: form.value.role === 'manager' ? Number(form.value.department_id) : null },
+        body: {
+          name: f.name,
+          email: f.email,
+          role: f.role === 'admin' ? 'admin' : 'manager',
+          department_id: f.role === 'staff' ? roasteryId.value : f.role === 'manager' ? Number(f.department_id) : null,
+          ...(f.role === 'staff' ? { sections: f.sections } : {}),
+        },
       });
       secret.value = { name: r.user.name, email: r.user.email, password: r.temporary_password, emailed: r.emailed };
     } else {
       await api(`/users/${u!.id}`, {
         method: 'PATCH',
-        body: { name: form.value.name, email: form.value.email, ...(u!.role === 'manager' ? { department_id: Number(form.value.department_id) } : {}) },
+        body: { name: f.name, email: f.email, ...(f.role === 'staff' ? { sections: f.sections } : f.role === 'manager' ? { department_id: Number(f.department_id) } : {}) },
       });
     }
     editing.value = null;
@@ -103,7 +116,7 @@ async function toggle(u: User) {
 </script>
 
 <template>
-  <PageHeader title="Users" sub="The admin, plus one manager account per department">
+  <PageHeader title="Users" sub="Admins, one manager per department, and Roastery staff limited to their tabs">
     <button class="btn" @click="open('new')">Add user</button>
   </PageHeader>
   <ErrorBox :error="users.error.value ?? error" />
@@ -129,8 +142,8 @@ async function toggle(u: User) {
       <tbody>
         <tr v-for="u in users.data.value?.users" :key="u.id">
           <td><p class="font-medium">{{ u.name }}</p><p class="text-[13px] text-ink-3">{{ u.email }}</p></td>
-          <td>{{ u.role === 'admin' ? 'Admin' : 'Manager' }}</td>
-          <td :class="u.department_name ? '' : 'text-ink-3'">{{ u.department_name ?? 'All' }}</td>
+          <td>{{ u.role === 'admin' ? 'Admin' : u.sections ? 'Staff' : 'Manager' }}</td>
+          <td :class="u.department_name ? '' : 'text-ink-3'">{{ u.department_name ?? 'All' }}<p v-if="u.sections" class="min-w-52 text-[13px] text-ink-3">{{ tabNames(u.sections) }}</p></td>
           <td class="text-[13px] text-ink-2 tabular-nums">{{ fmtDateTime(u.last_login_at) }}</td>
           <td>
             <span v-if="!u.active" class="badge">Inactive</span>
@@ -176,6 +189,7 @@ async function toggle(u: User) {
         <label class="label" for="ur">Role</label>
         <select id="ur" v-model="form.role" class="input">
           <option value="manager">Department manager</option>
+          <option value="staff">Roastery staff, only the tabs you choose</option>
           <option value="admin">Admin, sees everything</option>
         </select>
       </div>
@@ -187,6 +201,14 @@ async function toggle(u: User) {
         </select>
         <span class="hint">Only departments without a manager are listed</span>
       </div>
+      <fieldset v-if="form.role === 'staff'" class="field">
+        <legend class="label mb-2">Tabs they can open and edit</legend>
+        <div class="grid gap-x-4 gap-y-2 sm:grid-cols-2">
+          <label v-for="t in TABS" :key="t.key" class="flex cursor-pointer items-center gap-2 text-sm">
+            <input v-model="form.sections" type="checkbox" :value="t.key" class="h-4 w-4 shrink-0 accent-ink" />{{ t.label }}
+          </label>
+        </div>
+      </fieldset>
       <p v-if="editing === 'new'" class="mb-4 text-[13px] text-ink-3">A temporary password is created for you to share with them</p>
       <div class="flex justify-end gap-2">
         <button type="button" class="btn btn-quiet" @click="editing = null">Cancel</button>

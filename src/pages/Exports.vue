@@ -45,7 +45,7 @@ const usersSheet = (users: User[]): ExportSheet<User> => ({
   columns: [
     { header: 'Name', value: (u) => u.name, width: 24 },
     { header: 'Email', value: (u) => u.email, width: 30 },
-    { header: 'Role', value: (u) => (u.role === 'admin' ? 'Admin' : 'Manager'), width: 12 },
+    { header: 'Role', value: (u) => (u.role === 'admin' ? 'Admin' : u.sections ? 'Staff' : 'Manager'), width: 12 },
     { header: 'Department', value: (u) => u.department_name ?? 'All', width: 20 },
     { header: 'Status', value: (u) => (u.active ? 'Active' : 'Inactive'), width: 12 },
     { header: 'Last sign-in', value: (u) => parseUtc(u.last_login_at), format: 'dd-mmm-yyyy hh:mm', width: 20 },

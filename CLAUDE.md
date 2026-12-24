@@ -10,7 +10,8 @@ Use these four skills whenever building or changing the site:
 ## Product rules
 - The owner builds the app for departments and does not know their workflows. Questions about how a
   department works go to that department; default to copying what their Excel files do today.
-- Roles: Admin (sees everything) and one Manager account per department.
+- Roles: Admin (sees everything), one Manager account per department, and Staff accounts in the Roastery that
+  only open the tabs the admin ticks (`users.sections`, rules in `worker/access.ts`).
 - Brand: HM colours (beige F5EDE3, ink 1D1B17, tan D4B38B, teal 84C6B2, red C2564A, deep teal 2B8A74),
   Frutiger LT Arabic first in the font stack. English only.
 - Every change to department data is written to `audit_log`.

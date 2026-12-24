@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { RouterLink, useRoute } from 'vue-router';
 import { Download } from 'lucide-vue-next';
 import { api, type AuditEntry, type Department } from '@/api';
-import { auth } from '@/auth';
+import { auth, canOpen } from '@/auth';
 import { useLoad } from '@/load';
 import { modules } from '@/departments';
 import { exportWorkbook } from '@/excel';
@@ -18,6 +18,7 @@ const slug = computed(() => String(route.params.slug));
 const section = computed(() => String(route.params.section ?? ''));
 const { data, error } = useLoad(() => api<{ department: Department }>(`/departments/${slug.value}`), [slug]);
 const mod = computed(() => (data.value ? modules[data.value.department.slug] : undefined));
+const sections = computed(() => mod.value?.sections.filter((s) => canOpen(s.key)) ?? []);
 
 // The ink pill slides under the active tab
 const tabs = ref<HTMLElement | null>(null);
@@ -87,7 +88,7 @@ async function doExport() {
   <ErrorBox :error="error" />
   <template v-if="data">
     <PageHeader :title="data.department.name" :sub="data.department.description">
-      <button class="btn btn-quiet" @click="showExport = true"><Download :size="16" :stroke-width="1.5" />Export to Excel</button>
+      <button v-if="!auth.user?.sections" class="btn btn-quiet" @click="showExport = true"><Download :size="16" :stroke-width="1.5" />Export to Excel</button>
     </PageHeader>
 
     <nav
@@ -104,7 +105,7 @@ async function doExport() {
         aria-hidden="true"
       />
       <RouterLink
-        v-for="s in mod.sections"
+        v-for="s in sections"
         :key="s.key"
         :to="`/d/${slug}${s.key ? '/' + s.key : ''}`"
         :data-on="section === s.key || undefined"

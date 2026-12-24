@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { apply, login } from '@/auth';
+import { apply, homePath, login } from '@/auth';
 import ErrorBox from '@/components/ErrorBox.vue';
 import AuthBackdrop from '@/components/AuthBackdrop.vue';
 
@@ -16,7 +16,7 @@ async function submit() {
   error.value = null;
   try {
     const r = await login(email.value, password.value);
-    await router.replace(r.user.role === 'admin' ? '/' : `/d/${r.department?.slug ?? ''}`);
+    await router.replace(homePath(r.user, r.department));
     apply(r);
   } catch (e) {
     error.value = (e as Error).message;

@@ -18,6 +18,8 @@ import {
 
 export const LOW_DAYS = 7;
 type Kind = 'notify_weekly' | 'notify_low_stock' | 'notify_orders' | 'notify_wh_alerts';
+/** The roastery tab each email is about: staff get it only if they have that tab. */
+const KIND_SECTION: Record<Kind, string> = { notify_weekly: 'weekly', notify_low_stock: 'stock', notify_orders: 'orders', notify_wh_alerts: '' };
 interface To {
   email: string;
   name: string;
@@ -73,9 +75,10 @@ export async function logEmail(env: Env, departmentId: number | null, userId: nu
  */
 async function sendToSubscribers(env: Env, deptId: number, kind: Kind, mail: Mail, userId: number | null = null) {
   const { results } = await env.DB.prepare(
-    `SELECT email, name FROM users WHERE active = 1 AND ${kind} = 1 AND (role = 'admin' OR department_id = ?)`,
+    `SELECT email, name FROM users WHERE active = 1 AND ${kind} = 1 AND (role = 'admin' OR (department_id = ?
+       AND (sections IS NULL OR EXISTS (SELECT 1 FROM json_each(users.sections) WHERE value = ?))))`,
   )
-    .bind(deptId)
+    .bind(deptId, KIND_SECTION[kind])
     .all<To>();
   const sent: To[] = [];
   for (const to of results) if (await sendMail(env, to, mail)) sent.push(to);

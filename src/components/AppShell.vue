@@ -51,15 +51,15 @@ async function signOut() {
           <span class="flex w-4 justify-center"><span class="h-1.5 w-1.5 rounded-full bg-current opacity-60"></span></span>{{ d.name }}
         </RouterLink>
 
-        <p class="nav-label">{{ isAdmin ? 'Administration' : 'More' }}</p>
+        <p v-if="!auth.user?.sections" class="nav-label">{{ isAdmin ? 'Administration' : 'More' }}</p>
         <RouterLink v-if="isAdmin" to="/departments" class="nav" :class="{ on: route.path === '/departments' }"><Building2 :size="16" :stroke-width="1.5" />Departments</RouterLink>
         <RouterLink v-if="isAdmin" to="/users" class="nav" :class="{ on: route.path === '/users' }"><Users :size="16" :stroke-width="1.5" />Users</RouterLink>
-        <RouterLink to="/activity" class="nav" :class="{ on: route.path === '/activity' }"><Activity :size="16" :stroke-width="1.5" />Activity log</RouterLink>
+        <RouterLink v-if="!auth.user?.sections" to="/activity" class="nav" :class="{ on: route.path === '/activity' }"><Activity :size="16" :stroke-width="1.5" />Activity log</RouterLink>
       </nav>
 
       <div class="mt-auto border-t border-white/15 px-3 pt-4 text-[13px]">
         <p class="font-medium text-card">{{ auth.user?.name }}</p>
-        <p class="text-side-muted">{{ isAdmin ? 'Admin' : `${auth.department?.name ?? ''} manager` }}</p>
+        <p class="text-side-muted">{{ isAdmin ? 'Admin' : `${auth.department?.name ?? ''} ${auth.user?.sections ? 'staff' : 'manager'}` }}</p>
         <div class="mt-3 flex gap-4">
           <RouterLink to="/account" class="flex items-center gap-1.5 text-side-text transition-colors hover:text-card"><KeyRound :size="14" :stroke-width="1.5" />Account</RouterLink>
           <button class="flex items-center gap-1.5 text-side-text transition-colors hover:text-card" @click="signOut"><LogOut :size="14" :stroke-width="1.5" />Sign out</button>

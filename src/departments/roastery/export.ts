@@ -1,6 +1,7 @@
 // Roastery Excel export, in the layouts the team used before (monthly production grid, daily roasted tons,
 // stock on hand with days on hand, green bean orders, weekly report).
 import { api } from '@/api';
+import { canOpen } from '@/auth';
 import type { ExportColumn, ExportSheet } from '@/excel';
 import { addDays, fmtDay, fmtMonth, shiftMonth, todayLocal, weekLabel, weekday } from '@/format';
 import { activitySheet } from '@/activity';
@@ -452,7 +453,7 @@ export async function roasteryWeekSheets(sunday: string): Promise<ExportSheet[]>
     { item: 'Day notes', value: dayNotes.join('; ') || 'None' },
     { item: 'Stock counts taken', value: countDates.length ? countDates.map(dayHeader).join(', ') : 'None' },
     { item: 'Green bean orders due', value: r.orders.length },
-    { item: 'Changes in the activity log', value: r.activity.length },
+    ...(r.activity ? [{ item: 'Changes in the activity log', value: r.activity.length }] : []),
     { item: 'Weekly note', value: w.note || '' },
   ];
 
@@ -495,14 +496,15 @@ export async function roasteryWeekSheets(sunday: string): Promise<ExportSheet[]>
       ],
     },
     { name: 'Orders due', rows: r.orders, columns: ORDER_COLUMNS },
-    await samplesSheet(sunday, saturday),
-    ...(await maintenanceSheets(sunday, saturday)),
-    await overtimeSheet(sunday, saturday),
-    await gasSheet(sunday, saturday),
-    ...(await roastSheets(sunday, saturday)),
-    ...(await packSheets(sunday, saturday)),
-    await updatesSheet(sunday, saturday),
-    activitySheet(r.activity),
+    // Staff get the sheets of the tabs they can open.
+    ...(canOpen('samples') ? [await samplesSheet(sunday, saturday)] : []),
+    ...(canOpen('maintenance') ? await maintenanceSheets(sunday, saturday) : []),
+    ...(canOpen('overtime') ? [await overtimeSheet(sunday, saturday)] : []),
+    ...(canOpen('gas') ? [await gasSheet(sunday, saturday)] : []),
+    ...(canOpen('batches') ? await roastSheets(sunday, saturday) : []),
+    ...(canOpen('packaging') && canOpen('pack-stock') ? await packSheets(sunday, saturday) : []),
+    ...(canOpen('updates') ? [await updatesSheet(sunday, saturday)] : []),
+    ...(r.activity ? [activitySheet(r.activity)] : []),
   ];
 }
 

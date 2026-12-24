@@ -26,6 +26,7 @@ import {
   type Env,
   type UserRow,
 } from './lib';
+import { cleanSections } from './access';
 import roastery from './roastery';
 import inventory from './inventory';
 import procurement from './procurement';
@@ -151,7 +152,7 @@ app.get('/departments', async (c) => {
   const u = c.get('user');
   const sql = `SELECT d.*, m.id AS manager_id, m.name AS manager_name, m.email AS manager_email
                FROM departments d
-               LEFT JOIN users m ON m.department_id = d.id AND m.role = 'manager' AND m.active = 1`;
+               LEFT JOIN users m ON m.department_id = d.id AND m.role = 'manager' AND m.active = 1 AND m.sections IS NULL`;
   const { results } =
     u.role === 'admin'
       ? await c.env.DB.prepare(`${sql} ORDER BY d.name`).all()
@@ -230,15 +231,16 @@ app.post('/users', async (c) => {
     const d = await c.env.DB.prepare('SELECT id FROM departments WHERE id = ?').bind(departmentId).first();
     if (!d) fail(400, 'Choose a department for the manager.');
   }
+  const sections = b.sections == null ? null : await staffSections(c.env, b.sections, departmentId);
   const password = tempPassword();
   try {
     const r = await c.env.DB.prepare(
-      `INSERT INTO users (email, name, password_hash, role, department_id, must_change_password)
-       VALUES (?, ?, ?, ?, ?, 1) RETURNING *`,
+      `INSERT INTO users (email, name, password_hash, role, department_id, sections, must_change_password)
+       VALUES (?, ?, ?, ?, ?, ?, 1) RETURNING *`,
     )
-      .bind(email, name, await hashPassword(password), role, departmentId)
+      .bind(email, name, await hashPassword(password), role, departmentId, sections)
       .first<UserRow>();
-    await audit(c, 'create', 'user', r!.id, departmentId, { name, email, role });
+    await audit(c, 'create', 'user', r!.id, departmentId, { name, email, role: sections ? 'staff' : role, ...(sections ? { sections: JSON.parse(sections) } : {}) });
     const dept = departmentId
       ? await c.env.DB.prepare('SELECT name FROM departments WHERE id = ?').bind(departmentId).first<{ name: string }>()
       : null;
@@ -263,18 +265,20 @@ app.patch('/users/:id', async (c) => {
   const email = b.email !== undefined ? emailOf(b.email) : u.email;
   const active = b.active !== undefined ? (b.active ? 1 : 0) : u.active;
   let departmentId = u.department_id;
-  if (u.role === 'manager' && b.department_id !== undefined) {
+  // Staff stay in their department, and stay staff: only their tabs change.
+  const sections = u.sections && b.sections !== undefined ? await staffSections(c.env, b.sections, u.department_id) : u.sections;
+  if (u.role === 'manager' && !u.sections && b.department_id !== undefined) {
     departmentId = Number(b.department_id);
     const d = await c.env.DB.prepare('SELECT id FROM departments WHERE id = ?').bind(departmentId).first();
     if (!d) fail(400, 'Department not found.');
   }
   try {
     const r = await c.env.DB.prepare(
-      "UPDATE users SET name = ?, email = ?, active = ?, department_id = ?, updated_at = datetime('now') WHERE id = ? RETURNING *",
+      "UPDATE users SET name = ?, email = ?, active = ?, department_id = ?, sections = ?, updated_at = datetime('now') WHERE id = ? RETURNING *",
     )
-      .bind(name, email, active, departmentId, id)
+      .bind(name, email, active, departmentId, sections, id)
       .first<UserRow>();
-    await audit(c, 'update', 'user', id, departmentId, { name, email, active: !!active, department_id: departmentId });
+    await audit(c, 'update', 'user', id, departmentId, { name, email, active: !!active, department_id: departmentId, ...(sections ? { sections: JSON.parse(sections) } : {}) });
     return c.json({ user: publicUser(r!) });
   } catch (e) {
     if (String(e).includes('users_one_manager_per_dept') || String(e).includes('users.department_id'))
@@ -314,6 +318,15 @@ app.post('/users/:id/test-email', async (c) => {
   return c.json({ sent, subject: mail.subject });
 });
 
+/** The tabs ticked for a staff account, as stored. Only the Roastery has staff. */
+async function staffSections(env: Env, v: unknown, departmentId: number | null) {
+  const d = await env.DB.prepare("SELECT id FROM departments WHERE id = ? AND slug = 'roastery'").bind(departmentId).first();
+  if (!d) fail(400, 'Staff accounts are for the Roastery only.');
+  const s = cleanSections(v);
+  if (!s) return fail(400, 'Choose at least one tab.');
+  return JSON.stringify(s);
+}
+
 /** Email a user their sign-in details; the admin still sees the password in case it does not arrive. */
 async function emailAccount(env: Env, adminId: number, deptId: number | null, to: { name: string; email: string }, mail: ReturnType<typeof welcomeEmail>, kind: string) {
   const ok = await sendMail(env, { name: to.name, email: to.email }, mail);
@@ -325,6 +338,7 @@ async function emailAccount(env: Env, adminId: number, deptId: number | null, to
 
 app.get('/audit', async (c) => {
   const u = c.get('user');
+  if (u.sections) return fail(403, 'Your account does not include this.');
   const limit = Math.min(Math.max(Number(c.req.query('limit') ?? 100), 1), 5000);
   const offset = Math.max(Number(c.req.query('offset') ?? 0), 0);
   const deptFilter = u.role === 'admin' ? c.req.query('department_id') : String(u.department_id);
@@ -346,7 +360,7 @@ app.get('/audit', async (c) => {
 app.get('/overview', async (c) => {
   const [depts, users, activity] = await c.env.DB.batch([
     c.env.DB.prepare('SELECT COUNT(*) AS n, SUM(active) AS active FROM departments'),
-    c.env.DB.prepare("SELECT COUNT(*) AS n, SUM(active) AS active, SUM(role = 'manager' AND active) AS managers FROM users"),
+    c.env.DB.prepare("SELECT COUNT(*) AS n, SUM(active) AS active, SUM(role = 'manager' AND active AND sections IS NULL) AS managers FROM users"),
     c.env.DB.prepare(
       `SELECT d.id, d.name, d.slug, COUNT(a.id) AS actions_7d, MAX(a.at) AS last_activity
        FROM departments d LEFT JOIN audit_log a ON a.department_id = d.id AND a.at >= datetime('now', '-7 days')
