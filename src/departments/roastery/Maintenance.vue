@@ -8,6 +8,7 @@ import { fmt, fmtDate, fmtDateTime, saudiNow } from '@/format';
 import { downtimeHours, duration, jobStatus, type JobKind } from '../../../worker/maintenance';
 import ErrorBox from '@/components/ErrorBox.vue';
 import Modal from '@/components/Modal.vue';
+import MachinePicker from './MachinePicker.vue';
 import StatCard from '@/components/StatCard.vue';
 import type { Downtime, MaintenanceData, MaintJob, RoastMachine } from './types';
 
@@ -59,7 +60,7 @@ const byMachine = computed(() => {
 const hrs = (h: number) => `${fmt(h, h % 1 ? 1 : 0)} h`;
 
 // Machine names to pick from: the roasters, then any other name used before.
-const machines = computed(() => [...new Set([...(data.value?.machines ?? []), ...(data.value?.jobs ?? []).map((j) => j.machine), ...(data.value?.downtime ?? []).map((d) => d.machine)])]);
+const machines = computed(() => data.value?.machines ?? []);
 
 const busy = ref(false);
 const formError = ref<string | null>(null);
@@ -96,7 +97,7 @@ function openJob(j?: MaintJob, stamp?: 'start' | 'end') {
         done_by: j.done_by,
         note: j.note,
       }
-    : { id: 0, machine: machines.value[0] ?? '', job: '', planned_date: today.value, started_at: '', ended_at: '', done_by: '', note: '' };
+    : { id: 0, machine: '', job: '', planned_date: today.value, started_at: '', ended_at: '', done_by: '', note: '' };
 }
 const formTook = computed(() => {
   const f = jobForm.value;
@@ -120,7 +121,7 @@ function openDown(d?: Downtime, backUp = false) {
   now.value = saudiNow(); // the time limits below match the time filled in
   downForm.value = d
     ? { id: d.id, machine: d.machine, down_at: d.down_at, up_at: d.up_at ?? (backUp ? now.value : ''), reason: d.reason, fix: d.fix, note: d.note }
-    : { id: 0, machine: machines.value[0] ?? '', down_at: now.value, up_at: '', reason: '', fix: '', note: '' };
+    : { id: 0, machine: '', down_at: now.value, up_at: '', reason: '', fix: '', note: '' };
 }
 const formHours = computed(() => {
   const f = downForm.value;
@@ -311,17 +312,13 @@ async function saveMachines() {
         </tbody>
       </table>
     </section>
-
-    <datalist id="machines"><option v-for="m in machines" :key="m" :value="m" /></datalist>
   </template>
 
   <Modal v-if="jobForm" :title="jobForm.id ? 'Edit job' : 'Add maintenance job'" @close="jobForm = null">
     <form @submit.prevent="saveJob">
       <ErrorBox :error="formError" />
-      <div class="grid grid-cols-2 gap-x-3">
-        <div class="field"><label class="label" for="jm">Machine</label><input id="jm" v-model="jobForm.machine" class="input" list="machines" required maxlength="80" /></div>
-        <div class="field"><label class="label" for="jp">Planned date</label><input id="jp" v-model="jobForm.planned_date" class="input" type="date" required /></div>
-      </div>
+      <MachinePicker id="jm" v-model="jobForm.machine" :machines="machines" />
+      <div class="field"><label class="label" for="jp">Planned date</label><input id="jp" v-model="jobForm.planned_date" class="input" type="date" required /></div>
       <div class="field"><label class="label" for="jj">Job</label><input id="jj" v-model="jobForm.job" class="input" required maxlength="200" placeholder="For example Chaff collector cleaning" /></div>
       <div class="grid grid-cols-2 gap-x-3">
         <div class="field">
@@ -349,7 +346,7 @@ async function saveMachines() {
   <Modal v-if="downForm" :title="downForm.id ? 'Edit downtime' : 'Log downtime'" @close="downForm = null">
     <form @submit.prevent="saveDown">
       <ErrorBox :error="formError" />
-      <div class="field"><label class="label" for="dm">Machine</label><input id="dm" v-model="downForm.machine" class="input" list="machines" required maxlength="80" /></div>
+      <MachinePicker id="dm" v-model="downForm.machine" :machines="machines" />
       <div>
         <div class="field"><label class="label" for="dd">Went down</label><input id="dd" v-model="downForm.down_at" class="input" type="datetime-local" required :max="now" /></div>
         <div class="field">
