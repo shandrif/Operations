@@ -368,7 +368,7 @@ export function drawSummary(ws: Worksheet, wb: Workbook, d: WeeklyReportData) {
       ['Roasted out and roast loss', 'Weight coming out of the roasters. Roast loss = 1 − roasted ÷ green; around 16–18% is normal.'],
       ['Packed output', 'Daily production quantities × kg per unit, as entered on the Production tab.'],
       ['Days on hand', `Stock ÷ the group's monthly target × 30, from the latest count by the end of the week. Under ${LOW_DAYS} days shows red.`],
-      ['B2B this month', 'Completed against required for the month, compared with how much of the month has gone.'],
+      ['B2B this month', 'Produced against forecast for the month, compared with how much of the month has gone.'],
     );
   if (wh)
     defs.push(

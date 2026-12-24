@@ -767,7 +767,7 @@ r.put('/packing/:date', async (c) => {
   return c.json({ ok: true, updated_at: token });
 });
 
-const MATERIAL_COLS = 'id, name, unit, low_level, active, sort_order, note, oracle_item, used_for';
+const MATERIAL_COLS = 'id, name, unit, low_level, active, sort_order, note, oracle_item, used_for, daily_use';
 const materialBody = (b: Record<string, unknown>) => ({
   name: str(b.name, 'Name', 80),
   unit: text(b.unit, 20) || 'pcs',
@@ -775,6 +775,7 @@ const materialBody = (b: Record<string, unknown>) => ({
   note: text(b.note, 300),
   oracle_item: oracleItem(b.oracle_item),
   used_for: usedFor(b.used_for),
+  daily_use: num(b.daily_use, 'Average daily consumption'),
 });
 
 // The warehouse item a material is linked to: its Oracle code. Packaging stock only comes from the warehouse's report.
@@ -807,10 +808,10 @@ r.post('/pack-materials', async (c) => {
   const m = materialBody(await body(c));
   try {
     const row = await c.env.DB.prepare(
-      `INSERT INTO roastery_pack_materials (name, unit, low_level, note, oracle_item, used_for, sort_order)
-       VALUES (?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM roastery_pack_materials)) RETURNING ${MATERIAL_COLS}`,
+      `INSERT INTO roastery_pack_materials (name, unit, low_level, note, oracle_item, used_for, daily_use, sort_order)
+       VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM roastery_pack_materials)) RETURNING ${MATERIAL_COLS}`,
     )
-      .bind(m.name, m.unit, m.low_level, m.note, m.oracle_item, m.used_for)
+      .bind(m.name, m.unit, m.low_level, m.note, m.oracle_item, m.used_for, m.daily_use)
       .first<{ id: number }>();
     await log(c, 'create', 'packaging material', row!.id, m);
     if (m.oracle_item) await syncPackStock(c.env, c.get('user').id);
@@ -829,9 +830,9 @@ r.patch('/pack-materials/:id', async (c) => {
   const m = { ...materialBody({ ...before, ...b }), active: (b.active ?? before.active) ? 1 : 0 };
   try {
     const row = await c.env.DB.prepare(
-      `UPDATE roastery_pack_materials SET name = ?, unit = ?, low_level = ?, note = ?, oracle_item = ?, used_for = ?, active = ? WHERE id = ? RETURNING ${MATERIAL_COLS}`,
+      `UPDATE roastery_pack_materials SET name = ?, unit = ?, low_level = ?, note = ?, oracle_item = ?, used_for = ?, daily_use = ?, active = ? WHERE id = ? RETURNING ${MATERIAL_COLS}`,
     )
-      .bind(m.name, m.unit, m.low_level, m.note, m.oracle_item, m.used_for, m.active, id)
+      .bind(m.name, m.unit, m.low_level, m.note, m.oracle_item, m.used_for, m.daily_use, m.active, id)
       .first();
     await log(c, 'update', 'packaging material', id, { before, after: m });
     if (m.oracle_item && (m.oracle_item !== before.oracle_item || (m.active && !before.active))) await syncPackStock(c.env, c.get('user').id);
@@ -1098,7 +1099,7 @@ r.put('/b2b/:month', async (c) => {
   const rows = b.lines!.map((x) => {
     const id = Number(x.product_id);
     if (!names.has(id)) fail(400, 'Unknown product.');
-    return { product_id: id, required: num(x.required, `Required for ${names.get(id)}`), completed: num(x.completed, `Completed for ${names.get(id)}`) };
+    return { product_id: id, required: num(x.required, `Forecast for ${names.get(id)}`), completed: num(x.completed, `Produced for ${names.get(id)}`) };
   });
   if (new Set(rows.map((x) => x.product_id)).size !== rows.length) fail(400, 'Each product can be sent once.');
   const before = (await c.env.DB.prepare('SELECT product_id, required, completed FROM roastery_b2b WHERE month = ?').bind(month).all<{ product_id: number; required: number | null; completed: number | null }>()).results;

@@ -6,7 +6,7 @@ import { addDays, fmtDay, fmtMonth, shiftMonth, todayLocal, weekLabel, weekday }
 import { activitySheet } from '@/activity';
 import { defaultTitle, updateRows, type FactoryUpdate } from '../../../worker/factory-update';
 import { maturingLots, maturingStock, producedAfter } from '../../../worker/maturing';
-import { restDays } from '../../../worker/packaging';
+import { packDaysOnHand, restDays } from '../../../worker/packaging';
 import { downtimeHours, duration, jobStatus } from '../../../worker/maintenance';
 import { b2bRows } from '../../../worker/b2b';
 import { gasHistory, isLow } from '../../../worker/gas';
@@ -148,6 +148,8 @@ async function packSheets(from: string, to: string): Promise<ExportSheet[]> {
         { header: 'Material', value: (x) => x.name, width: 30 },
         { header: 'Stock', value: (x) => x.count?.quantity ?? null, format: '#,##0.##', width: 12 },
         { header: 'Unit', value: (x) => x.unit, width: 8 },
+        { header: 'Avg daily consumption', value: (x) => x.daily_use, format: '#,##0.##', width: 22 },
+        { header: 'Days on hand', value: (x) => packDaysOnHand(x.count?.quantity ?? null, x.daily_use), format: '#,##0.0', width: 14 },
         { header: 'Counted on', value: (x) => date(x.count?.date ?? null), format: 'dd-mmm-yyyy', width: 13 },
         { header: 'Counted by', value: (x) => x.count?.created_by_name ?? '', width: 18 },
         { header: 'Low at', value: (x) => x.low_level, format: '#,##0', width: 9 },
@@ -179,7 +181,7 @@ async function samplesSheet(from: string, to: string): Promise<ExportSheet> {
   };
 }
 
-/** B2B items: the month's target (required) against completed, what is left and % done. */
+/** B2B items: the month's target (forecast) against produced, what is left and % done. */
 async function b2bSheet(month: string): Promise<ExportSheet> {
   const d = await api<B2BData>(`/roastery/b2b?month=${month}`);
   const lines = Object.fromEntries(d.lines.map((l) => [l.product_id, { required: l.required, completed: l.completed }]));
@@ -191,8 +193,8 @@ async function b2bSheet(month: string): Promise<ExportSheet> {
       { header: 'SKU', value: (r) => r.product.code, width: 14 },
       { header: 'Item', value: (r) => r.product.name, width: 44 },
       { header: 'Unit', value: (r) => r.product.unit, width: 7 },
-      { header: 'Required', value: (r) => r.required, format: (r) => whole(r.required), width: 12 },
-      { header: 'Completed', value: (r) => r.completed, format: (r) => whole(r.completed), width: 12 },
+      { header: 'Forecast', value: (r) => r.required, format: (r) => whole(r.required), width: 12 },
+      { header: 'Produced', value: (r) => r.completed, format: (r) => whole(r.completed), width: 12 },
       { header: 'Left', value: (r) => r.remaining, format: (r) => whole(r.remaining), width: 12 },
       { header: '% done', value: (r) => (r.pct == null ? null : Math.round(r.pct * 10) / 10), format: '0.0', width: 9 },
     ],

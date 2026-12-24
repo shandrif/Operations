@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// B2B: each B2B item's target for the month (required) against what was completed, both typed in, as in the
+// B2B: each B2B item's forecast for the month (saved as required) against what was produced (saved as completed), both typed in, as in the
 // roastery's B2B target sheet. The app works out what is left and % done.
 import { computed, ref, watch } from 'vue';
 import { ChevronLeft, ChevronRight } from 'lucide-vue-next';
@@ -93,7 +93,7 @@ const left = (n: number) => (n > 0 ? `${num(n)} left` : n < 0 ? `${num(-n)} over
     <div v-if="!hasB2B && !rows.length" class="card px-6 py-12 text-center">
       <h2 class="text-[17px] font-medium">No B2B items yet</h2>
       <p class="mx-auto mt-2 max-w-md text-ink-2">
-        Mark the B2B items in <RouterLink to="/d/roastery/products" class="underline underline-offset-2">Products</RouterLink>. Each one then shows here with the pieces required for the month and how many are completed.
+        Mark the B2B items in <RouterLink to="/d/roastery/products" class="underline underline-offset-2">Products</RouterLink>. Each one then shows here with the forecast for the month and how many are produced.
       </p>
     </div>
 
@@ -103,14 +103,14 @@ const left = (n: number) => (n > 0 ? `${num(n)} left` : n < 0 ? `${num(-n)} over
           <p class="text-[13px] text-ink-2">B2B target in {{ unitLabel(t.unit) }}</p>
           <p class="mt-2 text-[30px] leading-none font-medium tabular-nums">{{ t.pct == null ? '—' : `${fmt(t.pct, 0)}%` }}</p>
           <div class="mt-3 h-2 rounded-full bg-raised"><div class="h-2 rounded-full bg-good" :style="{ width: `${Math.min(t.pct ?? 0, 100)}%` }" /></div>
-          <p class="mt-2 text-[13px] text-ink-3 tabular-nums">{{ num(t.completed) }} of {{ num(t.required) }} completed · {{ left(t.remaining) }}</p>
+          <p class="mt-2 text-[13px] text-ink-3 tabular-nums">{{ num(t.completed) }} of {{ num(t.required) }} produced · {{ left(t.remaining) }}</p>
         </div>
       </div>
 
       <section class="card relative overflow-x-auto">
         <table class="table min-w-[860px] text-[13px]">
           <thead>
-            <tr><th>SKU</th><th>Item</th><th class="num w-36">Required</th><th class="num w-36">Completed</th><th class="num">Left</th><th class="w-44">Done</th></tr>
+            <tr><th>SKU</th><th>Item</th><th class="num w-36">Forecast</th><th class="num w-36">Produced</th><th class="num">Left</th><th class="w-44">Done</th></tr>
           </thead>
           <tbody>
             <tr v-for="r in rows" :key="r.product.id">
@@ -120,11 +120,11 @@ const left = (n: number) => (n > 0 ? `${num(n)} left` : n < 0 ? `${num(-n)} over
                 <p v-if="!r.product.b2b" class="text-ink-3">No longer marked B2B</p>
               </td>
               <td class="num">
-                <label class="sr-only" :for="`req-${r.product.id}`">Required of {{ r.product.name }}</label>
+                <label class="sr-only" :for="`req-${r.product.id}`">Forecast of {{ r.product.name }}</label>
                 <input :id="`req-${r.product.id}`" v-model="typed[r.product.id].required" class="input h-8 w-28 text-right tabular-nums" type="number" min="0" step="any" inputmode="decimal" placeholder="—" />
               </td>
               <td class="num">
-                <label class="sr-only" :for="`done-${r.product.id}`">Completed of {{ r.product.name }}</label>
+                <label class="sr-only" :for="`done-${r.product.id}`">Produced of {{ r.product.name }}</label>
                 <input :id="`done-${r.product.id}`" v-model="typed[r.product.id].completed" class="input h-8 w-28 text-right tabular-nums" type="number" min="0" step="any" inputmode="decimal" placeholder="—" />
               </td>
               <td class="num whitespace-nowrap">
@@ -151,7 +151,7 @@ const left = (n: number) => (n > 0 ? `${num(n)} left` : n < 0 ? `${num(-n)} over
             </tr>
           </tfoot>
         </table>
-        <p class="border-t border-line px-4 py-3 text-[13px] text-ink-3">Required is the month's B2B target; completed is how many are done. Left is required minus completed. In the totals, extra pieces on one item do not count towards another item's target.</p>
+        <p class="border-t border-line px-4 py-3 text-[13px] text-ink-3">Forecast is the month's B2B target; produced is how many are done. Left is forecast minus produced. In the totals, extra pieces on one item do not count towards another item's target.</p>
       </section>
     </template>
   </template>

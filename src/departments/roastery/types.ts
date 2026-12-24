@@ -12,7 +12,7 @@ export interface Product {
   sort_order: number;
   /** The roasted stock item this product fills, for the 14-day maturing count. */
   stock_item_id: number | null;
-  /** Shown in the B2B tab (required against completed each month). */
+  /** Shown in the B2B tab (forecast against produced each month). */
   b2b: number;
 }
 export interface Entry { date: string; product_id: number; quantity: number }
@@ -105,7 +105,7 @@ export interface Maturing { today: string; days: number; products: (MaturingProd
 // ---------- packaging ----------
 export interface PackingLineRow { id: number; date: string; seq: number; product_id: number; quantity: number; roast_date: string | null; note: string }
 export interface PackingData { from: string; to: string; lines: PackingLineRow[]; days: { date: string; updated_at: string }[] }
-export interface PackMaterial { id: number; name: string; unit: string; low_level: number | null; active: number; sort_order: number; note: string; oracle_item: string; used_for: string }
+export interface PackMaterial { id: number; name: string; unit: string; low_level: number | null; active: number; sort_order: number; note: string; oracle_item: string; used_for: string; daily_use: number | null }
 export interface PackMove { id: number; material_id: number; date: string; kind: 'received' | 'count'; quantity: number; note: string; created_at: string; created_by_name: string | null }
 export interface PackMaterialsData { materials: PackMaterial[]; moves: PackMove[] }
 

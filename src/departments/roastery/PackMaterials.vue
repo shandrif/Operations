@@ -1,12 +1,14 @@
 <script setup lang="ts">
 // Packaging stock: each material is linked to a warehouse item (Oracle code) and shows its usable stock in
 // Production Main WH from the Warehouse's latest On Hand report (worker/pack-soh.ts). The roastery does not count it.
-// Each material can list the products it packs.
+// Each material can list the products it packs. The roastery types its average daily consumption; days on hand is
+// the stock divided by it.
 import { computed, ref } from 'vue';
 import { History, Plus } from 'lucide-vue-next';
 import { api } from '@/api';
 import { useLoad } from '@/load';
 import { fmt, fmtDate } from '@/format';
+import { packDaysOnHand } from '../../../worker/packaging';
 import ErrorBox from '@/components/ErrorBox.vue';
 import Modal from '@/components/Modal.vue';
 import { shortName, type PackMaterial, type PackMaterialsData, type PackMove, type Product } from './types';
@@ -59,6 +61,31 @@ async function run(fn: () => Promise<unknown>, close: () => void) {
   }
 }
 
+// ---------- average daily consumption ----------
+// Only the boxes typed in since the last save, by material id ('' = cleared).
+const typed = ref<Record<number, string>>({});
+const dailyUse = (m: PackMaterial) => {
+  const v = typed.value[m.id];
+  return v === undefined ? m.daily_use : v.trim() === '' ? null : Number(v);
+};
+const daysLeft = (r: (typeof rows.value)[number]) => packDaysOnHand(r.count?.quantity ?? null, dailyUse(r));
+const changed = computed(() => (data.value?.materials ?? []).filter((m) => dailyUse(m) !== m.daily_use));
+const useError = ref<string | null>(null);
+async function saveUse() {
+  busy.value = true;
+  useError.value = null;
+  try {
+    for (const m of changed.value) await api(`/roastery/pack-materials/${m.id}`, { method: 'PATCH', body: { daily_use: dailyUse(m) } });
+    await reload();
+    typed.value = {};
+  } catch (e) {
+    useError.value = (e as Error).message;
+    await reload();
+  } finally {
+    busy.value = false;
+  }
+}
+
 // ---------- add or edit a material ----------
 const material = ref<{ id: number; name: string; unit: string; low_level: string | number; note: string; active: boolean; oracle_item: string; all: boolean; used: number[] } | null>(null);
 function openMaterial(m?: PackMaterial) {
@@ -87,13 +114,17 @@ const historyRows = computed(() => (data.value?.moves ?? []).filter((m) => m.mat
   <template v-if="data">
     <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
       <p class="max-w-2xl text-ink-2">Stock comes from the Warehouse's On Hand report (Production Main WH) and updates each time they upload it</p>
-      <button class="btn btn-quiet" @click="openMaterial()"><Plus :size="16" :stroke-width="1.5" />Add material</button>
+      <div class="flex gap-2">
+        <button class="btn btn-quiet" @click="openMaterial()"><Plus :size="16" :stroke-width="1.5" />Add material</button>
+        <button v-if="rows.length" class="btn" :disabled="busy || !changed.length" @click="saveUse">{{ busy ? 'Saving…' : changed.length ? `Save (${changed.length})` : 'Saved' }}</button>
+      </div>
     </div>
+    <ErrorBox :error="useError" />
 
     <section class="card relative overflow-x-auto">
-      <table class="table min-w-[560px]">
+      <table class="table min-w-[860px]">
         <thead>
-          <tr><th>Material</th><th class="num">Stock</th><th>Report of</th><th /></tr>
+          <tr><th>Material</th><th class="num">Stock</th><th class="num">Avg daily consumption</th><th class="num">Days on hand</th><th>Report of</th><th /></tr>
         </thead>
         <tbody>
           <tr v-for="r in rows" :key="r.id" :class="r.active ? '' : 'text-ink-3'">
@@ -112,12 +143,19 @@ const historyRows = computed(() => (data.value?.moves ?? []).filter((m) => m.mat
               </template>
               <span v-else class="text-ink-3">Waiting for the next report</span>
             </td>
+            <td class="num whitespace-nowrap">
+              <input :value="typed[r.id] ?? r.daily_use ?? ''" class="input h-8 w-28 text-right tabular-nums" type="number" min="0" step="any" inputmode="decimal" placeholder="—" :disabled="busy" :aria-label="`Average daily consumption of ${r.name} in ${r.unit}`" @input="typed[r.id] = ($event.target as HTMLInputElement).value" />
+            </td>
+            <td class="num whitespace-nowrap">
+              <span v-if="daysLeft(r) != null" class="font-medium">{{ fmt(daysLeft(r)!, 1) }}</span>
+              <span v-else class="text-ink-3">—</span>
+            </td>
             <td class="whitespace-nowrap text-ink-2">{{ r.count ? fmtDate(r.count.date) : '' }}</td>
             <td class="w-10">
               <button class="btn btn-quiet btn-icon btn-sm" :aria-label="`Past stock of ${r.name}`" title="Past stock" @click="history = r"><History :size="16" :stroke-width="1.5" /></button>
             </td>
           </tr>
-          <tr v-if="!rows.length"><td colspan="4" class="text-ink-3">No packaging material yet. Press Add material and give its Oracle item code.</td></tr>
+          <tr v-if="!rows.length"><td colspan="6" class="text-ink-3">No packaging material yet. Press Add material and give its Oracle item code.</td></tr>
         </tbody>
       </table>
     </section>

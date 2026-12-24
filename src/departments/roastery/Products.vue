@@ -112,7 +112,7 @@ const weight = (p: Product) => (p.unit === 'kg' ? '1 kg' : p.kg_per_unit ? `${p.
         <span v-else class="hint">What this product fills in Stock on hand. Its production then shows as unmatured there for 14 days.</span>
       </div>
       <label v-if="form.id" class="mb-2 flex items-center gap-2 text-sm"><input v-model="form.active" type="checkbox" class="h-4 w-4 accent-ink" />Show in the production grid</label>
-      <label class="mb-4 flex items-center gap-2 text-sm"><input v-model="form.b2b" type="checkbox" class="h-4 w-4 accent-ink" />B2B item: show it in the B2B tab, pieces required against completed each month</label>
+      <label class="mb-4 flex items-center gap-2 text-sm"><input v-model="form.b2b" type="checkbox" class="h-4 w-4 accent-ink" />B2B item: show it in the B2B tab, forecast against produced each month</label>
       <div class="flex justify-end gap-2">
         <button type="button" class="btn btn-quiet" @click="form = null">Cancel</button>
         <button class="btn" :disabled="busy">{{ busy ? 'Saving…' : 'Save' }}</button>
