@@ -182,3 +182,43 @@ export function batchSizeChanges(data: SheetData, L: Layout, sizes: { letter: st
     }
   return changes;
 }
+
+// ---------- shifts ----------
+// Two shifts fill in each day: day 05:00 to 17:00 and night 17:00 to 05:00. The day's own cell holds both together, so
+// every formula, report and export keeps working from it; data.shifts keeps what each shift typed.
+export type Shift = 'day' | 'night';
+
+/** The shift running at a Saudi time (YYYY-MM-DDTHH:MM). A night counts under the date it starts. */
+export function shiftAt(now: string): { date: string; shift: Shift } {
+  const hour = Number(now.slice(11, 13));
+  const date = hour < 5 ? new Date(Date.parse(`${now.slice(0, 10)}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10) : now.slice(0, 10);
+  return { date, shift: hour >= 5 && hour < 17 ? 'day' : 'night' };
+}
+/** What a shift typed in a cell. Figures entered before there were shifts count as the day shift's. */
+export const shiftInput = (data: SheetData, cell: string, shift: Shift) => data.shifts?.[cell]?.[shift] ?? (shift === 'day' ? cellInput(data.cells[cell]) : '');
+
+/** Has anything on this row been entered by shift? */
+export const hasShifts = (data: SheetData, row: number) => Object.keys(data.shifts ?? {}).some((a) => parseAddr(a)!.row === row);
+
+/** Both shifts together, as the day's cell holds them: numbers added, notes named by shift. */
+export function shiftTotal(day: string, night: string, isNote: boolean): string {
+  if (isNote) return [day && `Day: ${day}`, night && `Night: ${night}`].filter(Boolean).join('. ');
+  if (!day && !night) return '';
+  return String(Math.round((Number(day) + Number(night)) * 1e6) / 1e6);
+}
+/** Puts what a shift typed into the sheet and works out the day's cell again. */
+export function setShift(data: SheetData, cell: string, shift: Shift, typed: string) {
+  const L = readLayout(data);
+  const p = parseAddr(cell);
+  const col = L?.cols.find((c) => c.col === p?.col);
+  if (!col || !L!.days.some((d) => d.row === p!.row) || data.cells[cell]?.f != null) throw new Error('cannot be entered by shift');
+  const isNote = col.kind === 'note';
+  const to = typed.trim();
+  if (!isNote && !Number.isFinite(Number(to))) throw new Error('must be a number');
+  const both = { day: shiftInput(data, cell, 'day'), night: shiftInput(data, cell, 'night'), [shift]: to };
+  const total = shiftTotal(both.day, both.night, isNote);
+  const s = data.cells[cell]?.s;
+  data.cells[cell] = { ...(s != null ? { s } : {}), ...(total ? { v: isNote ? total : Number(total) } : {}) };
+  data.shifts = { ...data.shifts, [cell]: both };
+  if (!total) delete data.shifts[cell];
+}

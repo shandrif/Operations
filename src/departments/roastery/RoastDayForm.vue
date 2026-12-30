@@ -1,13 +1,14 @@
 <script setup lang="ts">
 // One day of the month's sheet as a form: batches of each blend, REJECTION and NOTE. IN KG ROASTED and GREEN are the
-// sheet's own formulas for that row, worked out as you type.
+// sheet's own formulas for that row, worked out as you type. Each shift types its own figures and the day adds them up.
 import { computed, ref, watch } from 'vue';
-import { ChevronLeft, ChevronRight } from 'lucide-vue-next';
+import { ChevronLeft, ChevronRight, Split } from 'lucide-vue-next';
 import { api } from '@/api';
+import { addDays, fmtDay, saudiNow } from '@/format';
 import ErrorBox from '@/components/ErrorBox.vue';
 import StatCard from '@/components/StatCard.vue';
 import { addr, cellInput, evaluate, type Cell, type SheetData } from '../../../worker/sheet';
-import { valueOf, type Layout, type SheetCol } from '../../../worker/roast-sheet';
+import { hasShifts, shiftAt, shiftInput, shiftTotal, valueOf, type Layout, type Shift, type SheetCol } from '../../../worker/roast-sheet';
 
 const props = defineProps<{ month: string; data: SheetData; layout: Layout }>();
 const date = defineModel<string>('date', { required: true });
@@ -23,21 +24,42 @@ const others = computed(() => inputs.value.filter((c) => c.kind !== 'blend' && c
 const notes = computed(() => inputs.value.filter((c) => c.kind === 'note'));
 const worked = computed(() => (day.value ? props.layout.cols.filter((c) => isFormula(c)) : []));
 
-// What is typed, by cell, as text (number boxes hand back numbers; they are compared as text).
+// ---------- shifts ----------
+const SHIFTS: { key: Shift; label: string }[] = [{ key: 'day', label: 'Day shift' }, { key: 'night', label: 'Night shift' }];
+const shift = ref<Shift>(shiftAt(saudiNow()).shift);
+const other = computed(() => SHIFTS.find((x) => x.key !== shift.value)!);
+const hours = computed(() =>
+  shift.value === 'day' ? `${fmtDay(date.value)}, 05:00 to 17:00` : `${fmtDay(date.value)} 17:00 to ${fmtDay(addDays(date.value, 1))} 05:00`,
+);
+// Days filled in before there were shifts keep one figure per blend until someone splits them.
+const splitting = ref(false);
+const byShift = computed(() => !!day.value && (splitting.value || hasShifts(props.data, day.value.row) || inputs.value.every((c) => !cellInput(props.data.cells[at(c)]))));
+watch(day, () => (splitting.value = false));
+
+// What is typed, as text (number boxes hand back numbers; they are compared as text): by cell, or by cell and shift.
 const draft = ref<Record<string, string>>({});
-const stored = (a: string) => cellInput(props.data.cells[a]);
+const key = (c: SheetCol, s = shift.value) => (byShift.value ? `${at(c)}|${s}` : at(c));
+const typed = (k: string) => String(draft.value[k] ?? '').trim();
+const stored = (k: string) => {
+  const [cell, s] = k.split('|');
+  return s ? shiftInput(props.data, cell, s as Shift) : cellInput(props.data.cells[cell]);
+};
 function reset() {
-  draft.value = day.value ? Object.fromEntries(inputs.value.map((c) => [at(c), stored(at(c))])) : {};
+  const keys = inputs.value.flatMap((c) => (byShift.value ? SHIFTS.map((s) => key(c, s.key)) : [key(c)]));
+  draft.value = day.value ? Object.fromEntries(keys.map((k) => [k, stored(k)])) : {};
 }
-watch([() => props.data, day], reset, { immediate: true });
+watch([() => props.data, day, byShift], reset, { immediate: true });
+// The day's figure for a cell: both shifts together, or the one typed.
+const total = (c: SheetCol) => (byShift.value ? shiftTotal(typed(key(c, 'day')), typed(key(c, 'night')), c.kind === 'note') : typed(key(c)));
 const changed = computed(() => Object.entries(draft.value).filter(([a, v]) => String(v ?? '').trim() !== stored(a).trim()));
 const dirty = computed(() => changed.value.length > 0);
 
 // The sheet with what is typed put in, worked out the way Excel does.
 const live = computed(() => {
   const cells: Record<string, Cell> = { ...props.data.cells };
-  for (const [a, v] of Object.entries(draft.value)) {
-    const t = String(v ?? '').trim();
+  for (const c of inputs.value) {
+    const a = at(c);
+    const t = total(c);
     const s = cells[a]?.s;
     const n = Number(t);
     if (!t) cells[a] = s != null ? { s } : {};
@@ -68,7 +90,10 @@ async function save() {
   error.value = null;
   done.value = null;
   try {
-    const changes = changed.value.map(([cell, v]) => ({ cell, from: stored(cell), to: String(v ?? '').trim() }));
+    const changes = changed.value.map(([k, v]) => {
+      const [cell, s] = k.split('|');
+      return { cell, from: stored(k), to: String(v ?? '').trim(), ...(s ? { shift: s } : {}) };
+    });
     await api(`/roastery/roast-sheets/${props.month}`, { method: 'PATCH', body: { changes } });
     done.value = `${label(date.value)} saved`;
     emit('saved');
@@ -101,13 +126,29 @@ defineExpose({ dirty });
     <p v-if="done && !dirty" class="notice">{{ done }}</p>
 
     <fieldset :disabled="busy" class="contents">
+    <div class="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+      <template v-if="byShift">
+        <div class="flex rounded-[10px] border border-line-strong bg-card p-0.5" role="group" aria-label="Shift">
+          <button v-for="s in SHIFTS" :key="s.key" type="button" class="h-8 rounded-lg px-3 text-[13px] transition-colors" :class="shift === s.key ? 'bg-ink text-white' : 'text-ink-2 hover:bg-raised'" :aria-pressed="shift === s.key" @click="shift = s.key">{{ s.label }}</button>
+        </div>
+        <p class="text-[13px] text-ink-2 tabular-nums">{{ hours }}</p>
+      </template>
+      <template v-else>
+        <button type="button" class="btn btn-quiet btn-sm" :disabled="dirty" @click="splitting = true"><Split :size="16" :stroke-width="1.5" />Enter by shift</button>
+        <p class="text-[13px] text-ink-3">These figures are for the whole day. Entering by shift puts them under the day shift</p>
+      </template>
+    </div>
     <section class="card overflow-hidden">
       <table class="table text-[13px]">
-        <thead><tr><th>Blend</th><th class="num w-40">Batches</th></tr></thead>
+        <thead><tr><th>Blend</th><th class="num w-28 sm:w-40">{{ byShift ? SHIFTS.find((s) => s.key === shift)!.label : 'Batches' }}</th><template v-if="byShift"><th class="num w-20 sm:w-28">{{ other.label }}</th><th class="num w-16 sm:w-28">Total</th></template></tr></thead>
         <tbody>
           <tr v-for="c in blends" :key="c.col">
-            <td :class="draft[at(c)] !== '' && Number(draft[at(c)]) !== 0 ? 'text-ink' : 'text-ink-2'">{{ c.label }}</td>
-            <td class="py-1.5"><input v-model="draft[at(c)]" class="input h-8 text-right tabular-nums" type="number" step="any" inputmode="decimal" :aria-label="`Batches of ${c.label}`" /></td>
+            <td :class="Number(total(c)) !== 0 ? 'text-ink' : 'text-ink-2'">{{ c.label }}</td>
+            <td class="py-1.5"><input v-model="draft[key(c)]" class="input h-8 text-right tabular-nums" type="number" step="any" inputmode="decimal" :aria-label="`Batches of ${c.label}${byShift ? `, ${shift} shift` : ''}`" /></td>
+            <template v-if="byShift">
+              <td class="num text-ink-3">{{ typed(key(c, other.key)) || '—' }}</td>
+              <td class="num font-medium">{{ total(c) || '—' }}</td>
+            </template>
           </tr>
         </tbody>
       </table>
@@ -116,11 +157,13 @@ defineExpose({ dirty });
     <section v-if="others.length || notes.length" class="card card-pad mt-4 grid gap-x-4 sm:grid-cols-[200px_1fr]">
       <div v-for="c in others" :key="c.col" class="field">
         <label class="label" :for="`in-${c.letter}`">{{ c.label }}</label>
-        <input :id="`in-${c.letter}`" v-model="draft[at(c)]" class="input tabular-nums" type="number" step="any" inputmode="decimal" />
+        <input :id="`in-${c.letter}`" v-model="draft[key(c)]" class="input tabular-nums" type="number" step="any" inputmode="decimal" />
+        <p v-if="byShift && typed(key(c, other.key))" class="hint">{{ other.label }}: {{ typed(key(c, other.key)) }}. Total: {{ total(c) }}</p>
       </div>
       <div v-for="c in notes" :key="c.col" class="field">
         <label class="label" :for="`in-${c.letter}`">{{ c.label }}</label>
-        <input :id="`in-${c.letter}`" v-model="draft[at(c)]" class="input" maxlength="500" placeholder="Optional" />
+        <input :id="`in-${c.letter}`" v-model="draft[key(c)]" class="input" maxlength="500" placeholder="Optional" />
+        <p v-if="byShift && typed(key(c, other.key))" class="hint">{{ other.label }}: {{ typed(key(c, other.key)) }}</p>
       </div>
     </section>
     </fieldset>
@@ -128,7 +171,7 @@ defineExpose({ dirty });
     <div class="sticky bottom-0 z-10 -mx-1 mt-4 flex items-center justify-end gap-2 bg-page px-1 py-3">
       <span v-if="dirty" class="mr-auto text-[13px] text-ink-2">{{ changed.length }} {{ changed.length === 1 ? 'change' : 'changes' }} not saved</span>
       <button v-if="dirty" type="button" class="btn btn-quiet" :disabled="busy" @click="reset">Undo changes</button>
-      <button class="btn" :disabled="busy || !dirty">{{ busy ? 'Saving…' : 'Save day' }}</button>
+      <button class="btn" :disabled="busy || !dirty">{{ busy ? 'Saving…' : byShift ? 'Save' : 'Save day' }}</button>
     </div>
   </form>
 </template>

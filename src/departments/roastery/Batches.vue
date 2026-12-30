@@ -4,11 +4,11 @@
 import { computed, onMounted, ref } from 'vue';
 import { ChevronLeft, ChevronRight, Plus, Scale } from 'lucide-vue-next';
 import { api } from '@/api';
-import { fmtMonth, todayLocal } from '@/format';
+import { fmtMonth, saudiNow } from '@/format';
 import ErrorBox from '@/components/ErrorBox.vue';
 import Modal from '@/components/Modal.vue';
 import { evaluate, type SheetData } from '../../../worker/sheet';
-import { batchSizeChanges, batchSizes, readLayout, type BatchSize } from '../../../worker/roast-sheet';
+import { batchSizeChanges, batchSizes, readLayout, shiftAt, type BatchSize } from '../../../worker/roast-sheet';
 import RoastDayForm from './RoastDayForm.vue';
 import RoastMonthView from './RoastMonthView.vue';
 import type { RoastSheet, RoastSheetTab } from './types';
@@ -21,7 +21,9 @@ const data = ref<SheetData | null>(null);
 const loadedFor = ref<string | null>(null);
 const pageError = ref<string | null>(null);
 const view = ref<'day' | 'month'>('day');
-const date = ref(todayLocal());
+// Today is the day of the shift running now: until 05:00 the night still counts under the date it started.
+const today = () => shiftAt(saudiNow()).date;
+const date = ref(today());
 const dayForm = ref<InstanceType<typeof RoastDayForm> | null>(null);
 
 const layout = computed(() => (data.value ? readLayout(data.value) : null));
@@ -54,7 +56,7 @@ async function openMonth(m: string) {
   // Keep the same day of the month where it exists, else the first day.
   const days = layout.value?.days ?? [];
   const same = days.find((d) => d.date.slice(8) === date.value.slice(8));
-  date.value = (days.find((d) => d.date === todayLocal()) ?? same ?? days[0])?.date ?? date.value;
+  date.value = (days.find((d) => d.date === today()) ?? same ?? days[0])?.date ?? date.value;
 }
 async function startMonth() {
   if (!canStart.value || !leaveOk()) return;
@@ -77,8 +79,8 @@ function setView(v: 'day' | 'month') {
 onMounted(async () => {
   try {
     await loadTabs();
-    const today = todayLocal().slice(0, 7);
-    const m = tabs.value.find((t) => t.month === today) ?? tabs.value.at(-1);
+    const now = today().slice(0, 7);
+    const m = tabs.value.find((t) => t.month === now) ?? tabs.value.at(-1);
     if (m) await openMonth(m.month);
   } catch (e) {
     pageError.value = (e as Error).message;

@@ -30,6 +30,7 @@ export interface SheetData {
   rows: Record<string, number>; // height in points, by row number
   maxRow: number;
   maxCol: number;
+  shifts?: Record<string, { day: string; night: string }>; // what each shift typed, by cell; the cell itself holds both together
 }
 export type Err = { err: string };
 export type Val = number | string | null | Err;
@@ -341,7 +342,8 @@ export function newMonth(prev: SheetData, month: string): SheetData {
   for (let r = first; r <= Math.min(last, first + days - 1); r++) if (!cells[addr(dateCol, r)]) cells[addr(dateCol, r)] = { d: `${month}-${String(r - first + 1).padStart(2, '0')}` };
   for (const a of Object.keys(cells)) if (Object.keys(cells[a]).every((k) => cells[a][k as keyof Cell] === undefined)) delete cells[a];
   for (const c of Object.values(cells)) for (const k of Object.keys(c) as (keyof Cell)[]) if (c[k] === undefined) delete c[k];
-  return { ...prev, cells };
+  const { shifts: _, ...rest } = prev;
+  return { ...rest, cells };
 }
 function stripValue(c: Cell): Cell {
   return c.s != null ? { s: c.s } : {};

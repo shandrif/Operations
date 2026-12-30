@@ -11,6 +11,7 @@ import { MATURING_DAYS, toItemUnit } from './maturing';
 import { LIMITS, RESULTS, sheetKey, uploadNew } from './samples';
 import { dateTime } from './maintenance';
 import { cellInput, MAX_COL, MAX_ROW, newMonth, parseAddr, readInput, tabName, type Cell, type SheetData } from './sheet';
+import { setShift, shiftInput, type Shift } from './roast-sheet';
 
 
 const r = new Hono<AppEnv>();
@@ -673,12 +674,12 @@ r.post('/roast-sheets', async (c) => {
 });
 
 // Changes cells. Each change says what the cell held when it was read (as typed: =formula, number, text or date), so a
-// cell someone else changed since is never overwritten.
+// cell someone else changed since is never overwritten. A change with a shift is that shift's part of the cell.
 r.patch('/roast-sheets/:month', async (c) => {
   const m = monthParam(c.req.param('month'));
   const b = await body<{ changes?: unknown }>(c);
   if (!Array.isArray(b.changes) || !b.changes.length) fail(400, 'Nothing to change.');
-  const changes = b.changes as { cell?: unknown; from?: unknown; to?: unknown }[];
+  const changes = b.changes as { cell?: unknown; from?: unknown; to?: unknown; shift?: unknown }[];
   if (changes.length > 5000) fail(400, 'At most 5,000 cells can change at once.');
   const parsed = changes.map((x) => {
     const cell = typeof x?.cell === 'string' ? x.cell.toUpperCase() : '';
@@ -686,15 +687,26 @@ r.patch('/roast-sheets/:month', async (c) => {
     if (!p || p.row > MAX_ROW || p.col > MAX_COL) fail(400, `${cell || 'A cell'} is outside the sheet.`);
     if (typeof x.from !== 'string' || typeof x.to !== 'string') fail(400, `Change to ${cell} is incomplete.`);
     if ((x.to as string).length > 500) fail(400, `${cell} can hold at most 500 characters.`);
-    return { cell, p: p!, from: x.from as string, to: x.to as string };
+    if (x.shift !== undefined && x.shift !== 'day' && x.shift !== 'night') fail(400, `Change to ${cell} has an unknown shift.`);
+    return { cell, p: p!, from: x.from as string, to: x.to as string, shift: x.shift as Shift | undefined };
   });
   for (let attempt = 0; attempt < 3; attempt++) {
     const s = await loadSheet(c, m);
     const cells = s.sheet.cells;
-    const stale = parsed.filter((x) => cellInput(cells[x.cell]) !== x.from).map((x) => x.cell);
+    // A cell already entered by shift is only changed by shift: writing the total would lose what each shift typed.
+    const stale = parsed.filter((x) => (x.shift ? shiftInput(s.sheet, x.cell, x.shift) !== x.from : s.sheet.shifts?.[x.cell] || cellInput(cells[x.cell]) !== x.from)).map((x) => x.cell);
     if (stale.length) fail(409, `Someone else changed ${stale.slice(0, 5).join(', ')}${stale.length > 5 ? '…' : ''} since you opened the sheet. It has been reloaded.`);
-    const done: { cell: string; before: string; after: string }[] = [];
+    const done: { cell: string; shift?: Shift; before: string; after: string }[] = [];
     for (const x of parsed) {
+      if (x.shift) {
+        try {
+          setShift(s.sheet, x.cell, x.shift, x.to);
+        } catch (e) {
+          return fail(400, `${x.cell} ${(e as Error).message}.`);
+        }
+        if (x.from !== x.to.trim()) done.push({ cell: x.cell, shift: x.shift, before: x.from, after: x.to.trim() });
+        continue;
+      }
       const old = cells[x.cell];
       const isDate = old?.s != null && s.sheet.styles[old.s]?.fmt?.includes('mmm') === true;
       let next: Omit<Cell, 's'> | null;

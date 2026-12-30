@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { evaluate, type SheetData } from './sheet';
-import { batchSizeChanges, batchSizes, readLayout, sheetDayFigures, showNum, valueOf } from './roast-sheet';
+import { evaluate, newMonth, type SheetData } from './sheet';
+import { batchSizeChanges, batchSizes, hasShifts, readLayout, setShift, sheetDayFigures, shiftAt, shiftInput, showNum, valueOf } from './roast-sheet';
 
 // A small sheet shaped like the PRODUCTION UPDATES months.
 const sheet: SheetData = {
@@ -100,5 +100,60 @@ describe('sheetDayFigures', () => {
   });
   it('gives nothing for a sheet without day rows', () => {
     expect(sheetDayFigures({ ...sheet, cells: { B1: { v: 'empty' } } })).toEqual([]);
+  });
+});
+
+describe('shifts', () => {
+  const copy = () => structuredClone(sheet);
+  it('the day shift runs 05:00 to 17:00, and the night counts under the date it starts', () => {
+    expect(shiftAt('2026-12-30T05:00')).toEqual({ date: '2026-12-30', shift: 'day' });
+    expect(shiftAt('2026-12-30T16:59')).toEqual({ date: '2026-12-30', shift: 'day' });
+    expect(shiftAt('2026-12-30T17:00')).toEqual({ date: '2026-12-30', shift: 'night' });
+    expect(shiftAt('2027-01-01T04:59')).toEqual({ date: '2026-12-31', shift: 'night' });
+  });
+  it("adds both shifts into the day's own cell, so the sheet's formulas count them", () => {
+    const d = copy();
+    setShift(d, 'C5', 'day', '4');
+    setShift(d, 'C5', 'night', '3');
+    expect(d.cells.C5).toEqual({ v: 7 });
+    expect([shiftInput(d, 'C5', 'day'), shiftInput(d, 'C5', 'night')]).toEqual(['4', '3']);
+    expect(evaluate(d.cells).get('F5')).toBe(7 * 16);
+  });
+  it('takes figures entered before shifts as the day shift, so nothing is lost', () => {
+    const d = copy();
+    expect(hasShifts(d, 4)).toBe(false);
+    expect([shiftInput(d, 'C4', 'day'), shiftInput(d, 'C4', 'night')]).toEqual(['10', '']);
+    setShift(d, 'C4', 'night', '6');
+    expect(d.cells.C4.v).toBe(16);
+    expect(shiftInput(d, 'C4', 'day')).toBe('10');
+    expect(hasShifts(d, 4)).toBe(true);
+    expect(hasShifts(d, 5)).toBe(false);
+  });
+  it('keeps the cell style, and empties the cell when both shifts are emptied', () => {
+    const d = copy();
+    d.cells.C5 = { s: 2 };
+    setShift(d, 'C5', 'night', '0.1');
+    setShift(d, 'C5', 'day', '0.2');
+    expect(d.cells.C5).toEqual({ s: 2, v: 0.3 });
+    setShift(d, 'C5', 'night', '');
+    setShift(d, 'C5', 'day', '');
+    expect(d.cells.C5).toEqual({ s: 2 });
+    expect(hasShifts(d, 5)).toBe(false);
+  });
+  it('writes both notes, each named by its shift', () => {
+    const d = copy();
+    setShift(d, 'H4', 'night', 'Late start');
+    expect(d.cells.H4.v).toBe('Day: NEW. Night: Late start');
+    setShift(d, 'H4', 'day', '');
+    expect(d.cells.H4.v).toBe('Night: Late start');
+  });
+  it('refuses text for batches, and cells that are not typed in a day row', () => {
+    expect(() => setShift(copy(), 'C5', 'day', 'abc')).toThrow('number');
+    for (const cell of ['F5', 'C6', 'B5', 'C3']) expect(() => setShift(copy(), cell, 'day', '1')).toThrow('by shift');
+  });
+  it('a new month starts with no shift figures', () => {
+    const d = copy();
+    setShift(d, 'C5', 'day', '4');
+    expect(newMonth(d, '2027-01').shifts).toBeUndefined();
   });
 });
