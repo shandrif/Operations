@@ -19,7 +19,7 @@ export interface Layout {
 
 const clean = (s: string) => s.replace(/\s+/g, ' ').trim();
 const kindOf = (label: string): ColKind =>
-  /^REJECTION$/i.test(label) ? 'rejection' : /ROASTED/i.test(label) ? 'roasted' : /^GREEN$/i.test(label) ? 'green' : /^NOTES?$/i.test(label) ? 'note' : 'blend';
+  /^REJECTION$/i.test(label) ? 'rejection' : /^IN KG ROASTED$/i.test(label) ? 'roasted' : /^GREEN$/i.test(label) ? 'green' : /^NOTES?$/i.test(label) ? 'note' : 'blend';
 
 export function readLayout(data: SheetData): Layout | null {
   const dr = dayRows(data);
@@ -180,6 +180,17 @@ export function batchSizeChanges(data: SheetData, L: Layout, sizes: { letter: st
       if (totalRoasted) set(`${x.letter}${totalRoasted}`, `${x.letter}${batches}*${x.roasted}`);
       if (totalGreen) set(`${x.letter}${totalGreen}`, `${x.letter}${batches}*${x.green}`);
     }
+  return changes;
+}
+
+// The cell changes that count a blend in the sheet's drip totals (TOTAL ROASTED DRIP and TOTAL BRAZIL CONSUMPTION).
+export function dripChanges(data: SheetData, L: Layout, letter: string) {
+  const changes: { cell: string; from: string; to: string }[] = [];
+  for (const [label, row] of [[/^TOTAL ROASTED DRIP$/i, tableRow(L, /ROASTED/i)], [/^TOTAL BRAZIL CONSUMPTION$/i, tableRow(L, /GREEN/i)]] as const) {
+    const cell = L.lines.flatMap((l) => l.figures).find((f) => label.test(f.label))?.cell;
+    const from = cell ? cellInput(data.cells[cell]) : '';
+    if (cell && row && from.startsWith('=') && !from.slice(1).split('+').includes(`${letter}${row}`)) changes.push({ cell, from, to: `${from}+${letter}${row}` });
+  }
   return changes;
 }
 

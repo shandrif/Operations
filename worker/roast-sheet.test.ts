@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { evaluate, newMonth, type SheetData } from './sheet';
-import { batchSizeChanges, batchSizes, hasShifts, readLayout, setShift, sheetDayFigures, shiftAt, shiftInput, showNum, valueOf } from './roast-sheet';
+import { batchSizeChanges, batchSizes, dripChanges, hasShifts, readLayout, setShift, sheetDayFigures, shiftAt, shiftInput, showNum, valueOf } from './roast-sheet';
 
 // A small sheet shaped like the PRODUCTION UPDATES months.
 const sheet: SheetData = {
@@ -155,5 +155,23 @@ describe('shifts', () => {
     const d = copy();
     setShift(d, 'C5', 'day', '4');
     expect(newMonth(d, '2027-01').shifts).toBeUndefined();
+  });
+});
+
+describe('bean names and drip totals', () => {
+  it('a bean whose name says ROASTED is still a blend', () => {
+    const d = structuredClone(sheet);
+    d.cells.C3 = { v: 'ROASTED COFFEE ETHIOPIAN (DRIP)' };
+    expect(readLayout(d)!.cols.map((c) => c.kind)).toEqual(['blend', 'blend', 'rejection', 'roasted', 'green', 'note']);
+    expect(sheetDayFigures(d)[0].roasted).toBe(244);
+  });
+  it('counts a blend in both drip totals, once', () => {
+    const d = structuredClone(sheet);
+    Object.assign(d.cells, { B8: { v: 'TOTAL GREEN' }, C8: { f: 'C6*20' }, D8: { f: 'D6*50' }, B14: { v: 'TOTAL ROASTED DRIP' }, F14: { f: 'C7' }, B15: { v: 'TOTAL BRAZIL CONSUMPTION' }, F15: { f: 'C8' } });
+    d.maxRow = 15;
+    const changes = dripChanges(d, readLayout(d)!, 'D');
+    expect(changes).toEqual([{ cell: 'F14', from: '=C7', to: '=C7+D7' }, { cell: 'F15', from: '=C8', to: '=C8+D8' }]);
+    for (const c of changes) d.cells[c.cell] = { f: c.to.slice(1) };
+    expect(dripChanges(d, readLayout(d)!, 'D')).toEqual([]);
   });
 });

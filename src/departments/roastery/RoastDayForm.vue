@@ -94,7 +94,7 @@ async function save() {
       const [cell, s] = k.split('|');
       return { cell, from: stored(k), to: String(v ?? '').trim(), ...(s ? { shift: s } : {}) };
     });
-    await api(`/roastery/roast-sheets/${props.month}`, { method: 'PATCH', body: { changes } });
+    await api(`/roastery/roast-sheets/${props.month}`, { method: 'PATCH', body: { changes, cols: props.data.maxCol } });
     done.value = `${label(date.value)} saved`;
     emit('saved');
   } catch (e) {
@@ -140,13 +140,13 @@ defineExpose({ dirty });
     </div>
     <section class="card overflow-hidden">
       <table class="table text-[13px]">
-        <thead><tr><th>Blend</th><th class="num w-28 sm:w-40">{{ byShift ? SHIFTS.find((s) => s.key === shift)!.label : 'Batches' }}</th><template v-if="byShift"><th class="num w-20 sm:w-28">{{ other.label }}</th><th class="num w-16 sm:w-28">Total</th></template></tr></thead>
+        <thead><tr><th>Blend</th><th class="num w-28 sm:w-40">{{ byShift ? SHIFTS.find((s) => s.key === shift)!.label : 'Batches' }}</th><template v-if="byShift"><th class="num hidden w-28 sm:table-cell">{{ other.label }}</th><th class="num w-16 sm:w-28">Total</th></template></tr></thead>
         <tbody>
           <tr v-for="c in blends" :key="c.col">
             <td :class="Number(total(c)) !== 0 ? 'text-ink' : 'text-ink-2'">{{ c.label }}</td>
             <td class="py-1.5"><input v-model="draft[key(c)]" class="input h-8 text-right tabular-nums" type="number" step="any" inputmode="decimal" :aria-label="`Batches of ${c.label}${byShift ? `, ${shift} shift` : ''}`" /></td>
             <template v-if="byShift">
-              <td class="num text-ink-3">{{ typed(key(c, other.key)) || '—' }}</td>
+              <td class="num hidden text-ink-3 sm:table-cell">{{ typed(key(c, other.key)) || '—' }}</td>
               <td class="num font-medium">{{ total(c) || '—' }}</td>
             </template>
           </tr>
