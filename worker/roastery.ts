@@ -971,7 +971,7 @@ r.post('/samples/import', async (c) => {
 
 // ---------- maintenance ----------
 // Planned maintenance jobs (planned date, then when the job started and ended) and machine downtime. Machines are named freely.
-const JOB_COLS = 'j.id, j.machine, j.job, j.planned_date, j.started_at, j.ended_at, j.done_by, j.note, j.created_at, j.updated_at';
+const JOB_COLS = 'j.id, j.machine, j.job, j.planned_date, j.started_at, j.ended_at, j.done_by, j.spare_parts, j.note, j.created_at, j.updated_at';
 const DOWN_COLS = 'd.id, d.machine, d.down_at, d.up_at, d.reason, d.fix, d.note, d.created_at, d.updated_at';
 const when = (v: unknown, field: string) => {
   if (typeof v !== 'string' || !dateTime(v)) fail(400, `${field} must be a date and time.`);
@@ -995,6 +995,7 @@ const jobBody = (b: Record<string, unknown>) => {
     started_at: started,
     ended_at: ended,
     done_by: text(b.done_by, 80),
+    spare_parts: text(b.spare_parts, 300),
     note: text(b.note, 500),
   };
 };
@@ -1020,9 +1021,9 @@ r.get('/maintenance', async (c) => {
 r.post('/maint-jobs', async (c) => {
   const j = jobBody(await body(c));
   const row = await c.env.DB.prepare(
-    `INSERT INTO roastery_maint_jobs (machine, job, planned_date, started_at, ended_at, done_by, note, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+    `INSERT INTO roastery_maint_jobs (machine, job, planned_date, started_at, ended_at, done_by, spare_parts, note, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
   )
-    .bind(j.machine, j.job, j.planned_date, j.started_at, j.ended_at, j.done_by, j.note, c.get('user').id)
+    .bind(j.machine, j.job, j.planned_date, j.started_at, j.ended_at, j.done_by, j.spare_parts, j.note, c.get('user').id)
     .first<{ id: number }>();
   await log(c, 'create', 'maintenance job', row!.id, j);
   return c.json({ id: row!.id }, 201);
@@ -1034,9 +1035,9 @@ r.patch('/maint-jobs/:id', async (c) => {
   if (!before) return fail(404, 'Job not found.');
   const j = jobBody({ ...before, ...(await body(c)) });
   await c.env.DB.prepare(
-    `UPDATE roastery_maint_jobs SET machine = ?, job = ?, planned_date = ?, started_at = ?, ended_at = ?, done_by = ?, note = ?, updated_at = datetime('now') WHERE id = ?`,
+    `UPDATE roastery_maint_jobs SET machine = ?, job = ?, planned_date = ?, started_at = ?, ended_at = ?, done_by = ?, spare_parts = ?, note = ?, updated_at = datetime('now') WHERE id = ?`,
   )
-    .bind(j.machine, j.job, j.planned_date, j.started_at, j.ended_at, j.done_by, j.note, id)
+    .bind(j.machine, j.job, j.planned_date, j.started_at, j.ended_at, j.done_by, j.spare_parts, j.note, id)
     .run();
   await log(c, 'update', 'maintenance job', id, { before, after: j });
   return c.json({ ok: true });

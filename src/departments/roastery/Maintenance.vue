@@ -80,7 +80,7 @@ async function run(fn: () => Promise<unknown>) {
 }
 
 // ---------- job form ----------
-interface JobForm { id: number; machine: string; job: string; planned_date: string; started_at: string; ended_at: string; done_by: string; note: string }
+interface JobForm { id: number; machine: string; job: string; planned_date: string; started_at: string; ended_at: string; done_by: string; spare_parts: string; note: string }
 const jobForm = ref<JobForm | null>(null);
 // "Start now" fills in the start time, "End now" the end time; both open the form so the time can be corrected.
 function openJob(j?: MaintJob, stamp?: 'start' | 'end') {
@@ -95,9 +95,10 @@ function openJob(j?: MaintJob, stamp?: 'start' | 'end') {
         started_at: j.started_at ?? (stamp === 'start' ? now.value : ''),
         ended_at: j.ended_at ?? (stamp === 'end' ? now.value : ''),
         done_by: j.done_by,
+        spare_parts: j.spare_parts,
         note: j.note,
       }
-    : { id: 0, machine: '', job: '', planned_date: today.value, started_at: '', ended_at: '', done_by: '', note: '' };
+    : { id: 0, machine: '', job: '', planned_date: today.value, started_at: '', ended_at: '', done_by: '', spare_parts: '', note: '' };
 }
 const formTook = computed(() => {
   const f = jobForm.value;
@@ -105,7 +106,7 @@ const formTook = computed(() => {
 });
 function saveJob() {
   const f = jobForm.value!;
-  const body = { machine: f.machine, job: f.job, planned_date: f.planned_date, started_at: f.started_at || null, ended_at: f.ended_at || null, done_by: f.done_by, note: f.note };
+  const body = { machine: f.machine, job: f.job, planned_date: f.planned_date, started_at: f.started_at || null, ended_at: f.ended_at || null, done_by: f.done_by, spare_parts: f.spare_parts, note: f.note };
   return run(() => (f.id ? api(`/roastery/maint-jobs/${f.id}`, { method: 'PATCH', body }) : api('/roastery/maint-jobs', { body })));
 }
 function removeJob() {
@@ -246,6 +247,7 @@ async function saveMachines() {
             <td class="whitespace-nowrap">{{ j.machine }}</td>
             <td class="whitespace-normal">
               <span class="text-sm">{{ j.job }}</span>
+              <p v-if="j.spare_parts" class="max-w-sm text-ink-2">Spare parts: {{ j.spare_parts }}</p>
               <p v-if="j.note" class="max-w-sm text-ink-3">{{ j.note }}</p>
             </td>
             <td class="whitespace-nowrap text-ink-2">{{ fmtDate(j.planned_date) }}</td>
@@ -331,6 +333,7 @@ async function saveMachines() {
         </div>
       </div>
       <div class="field"><label class="label" for="jb">Done by</label><input id="jb" v-model="jobForm.done_by" class="input" maxlength="80" /></div>
+      <div class="field"><label class="label" for="jsp">Spare parts used</label><input id="jsp" v-model="jobForm.spare_parts" class="input" maxlength="300" placeholder="Optional. Leave empty if none were used" /></div>
       <div class="field"><label class="label" for="jn">Note</label><input id="jn" v-model="jobForm.note" class="input" maxlength="500" placeholder="Optional" /></div>
       <div class="flex items-center justify-between gap-2">
         <button v-if="jobForm.id" type="button" class="btn btn-quiet text-bad" :disabled="busy" @click="removeJob">Delete</button>

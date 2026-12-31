@@ -225,6 +225,7 @@ async function maintenanceSheets(from: string, to: string): Promise<ExportSheet[
         { header: 'Took', value: (j: MaintJob) => (j.started_at && j.ended_at ? duration(j.started_at, j.ended_at) : ''), width: 14 },
         { header: 'Status', value: (j: MaintJob) => jobStatus(j.planned_date, j.started_at, j.ended_at, today).label, width: 18 },
         { header: 'Done by', value: (j: MaintJob) => j.done_by, width: 16 },
+        { header: 'Spare parts', value: (j: MaintJob) => j.spare_parts, width: 30 },
         { header: 'Note', value: (j: MaintJob) => j.note, width: 36 },
       ],
     },

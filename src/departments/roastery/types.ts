@@ -139,6 +139,7 @@ export interface MaintJob {
   started_at: string | null; // YYYY-MM-DDTHH:MM, Saudi time
   ended_at: string | null;
   done_by: string;
+  spare_parts: string;
   note: string;
   created_by_name: string | null;
 }
