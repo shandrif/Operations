@@ -677,8 +677,9 @@ r.post('/roast-sheets', async (c) => {
 // cell someone else changed since is never overwritten. A change with a shift is that shift's part of the cell.
 r.patch('/roast-sheets/:month', async (c) => {
   const m = monthParam(c.req.param('month'));
-  const b = await body<{ changes?: unknown }>(c);
-  if (!Array.isArray(b.changes) || !b.changes.length) fail(400, 'Nothing to change.');
+  const b = await body<{ changes?: unknown; cols?: unknown; drip_answered?: unknown }>(c);
+  const dripAnswered = b.drip_answered === true;
+  if (!Array.isArray(b.changes) || (!b.changes.length && !dripAnswered)) fail(400, 'Nothing to change.');
   const changes = b.changes as { cell?: unknown; from?: unknown; to?: unknown; shift?: unknown }[];
   if (changes.length > 5000) fail(400, 'At most 5,000 cells can change at once.');
   const parsed = changes.map((x) => {
@@ -693,6 +694,10 @@ r.patch('/roast-sheets/:month', async (c) => {
   for (let attempt = 0; attempt < 3; attempt++) {
     const s = await loadSheet(c, m);
     const cells = s.sheet.cells;
+    // Blends are columns: once one is added, a page opened before it would write into the wrong column.
+    if (b.cols !== s.sheet.maxCol) fail(409, 'The list of beans has changed. Refresh this page, then enter the figures again.');
+    const answered = dripAnswered && s.sheet.askDrip !== undefined;
+    if (answered) delete s.sheet.askDrip;
     // A cell already entered by shift is only changed by shift: writing the total would lose what each shift typed.
     const stale = parsed.filter((x) => (x.shift ? shiftInput(s.sheet, x.cell, x.shift) !== x.from : s.sheet.shifts?.[x.cell] || cellInput(cells[x.cell]) !== x.from)).map((x) => x.cell);
     if (stale.length) fail(409, `Someone else changed ${stale.slice(0, 5).join(', ')}${stale.length > 5 ? '…' : ''} since you opened the sheet. It has been reloaded.`);
@@ -722,9 +727,9 @@ r.patch('/roast-sheets/:month', async (c) => {
       s.sheet.maxCol = Math.max(s.sheet.maxCol, x.p.col);
       if (x.from !== cellInput(cells[x.cell])) done.push({ cell: x.cell, before: x.from, after: cellInput(cells[x.cell]) });
     }
-    if (!done.length) return c.json({ ok: true });
+    if (!done.length && !answered) return c.json({ ok: true });
     if (await writeSheet(c, m, s.updated_at, s.sheet)) {
-      await log(c, 'update', 'roasting sheet', null, { month: m, tab: s.tab, changes: done });
+      await log(c, 'update', 'roasting sheet', null, { month: m, tab: s.tab, changes: done, ...(answered ? { drip_totals_answered: true } : {}) });
       return c.json({ ok: true });
     }
   }

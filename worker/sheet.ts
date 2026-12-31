@@ -31,6 +31,7 @@ export interface SheetData {
   maxRow: number;
   maxCol: number;
   shifts?: Record<string, { day: string; night: string }>; // what each shift typed, by cell; the cell itself holds both together
+  askDrip?: string; // a blend's column letter, while nobody has said yet whether it counts in the sheet's drip totals
 }
 export type Err = { err: string };
 export type Val = number | string | null | Err;

@@ -4,11 +4,12 @@
 import { computed, onMounted, ref } from 'vue';
 import { ChevronLeft, ChevronRight, Plus, Scale } from 'lucide-vue-next';
 import { api } from '@/api';
+import { auth } from '@/auth';
 import { fmtMonth, saudiNow } from '@/format';
 import ErrorBox from '@/components/ErrorBox.vue';
 import Modal from '@/components/Modal.vue';
 import { evaluate, type SheetData } from '../../../worker/sheet';
-import { batchSizeChanges, batchSizes, readLayout, shiftAt, type BatchSize } from '../../../worker/roast-sheet';
+import { batchSizeChanges, batchSizes, dripChanges, readLayout, shiftAt, type BatchSize } from '../../../worker/roast-sheet';
 import RoastDayForm from './RoastDayForm.vue';
 import RoastMonthView from './RoastMonthView.vue';
 import type { RoastSheet, RoastSheetTab } from './types';
@@ -42,6 +43,7 @@ async function loadSheet() {
     if (month.value !== m) return;
     data.value = r.data;
     loadedFor.value = m;
+    if (pending.value && auth.user?.sections && !asked) openSetup();
   } catch (e) {
     pageError.value = (e as Error).message;
   }
@@ -105,7 +107,7 @@ async function saveSizes() {
   try {
     const list = sizes.value!.map((z) => ({ letter: z.letter, green: Number(z.green), roasted: Number(z.roasted) }));
     const changes = batchSizeChanges(data.value!, layout.value!, list);
-    if (changes.length) await api(`/roastery/roast-sheets/${month.value}`, { method: 'PATCH', body: { changes } });
+    if (changes.length) await api(`/roastery/roast-sheets/${month.value}`, { method: 'PATCH', body: { changes, cols: data.value!.maxCol } });
     sizes.value = null;
     await loadSheet();
   } catch (e) {
@@ -116,6 +118,43 @@ async function saveSizes() {
   }
 }
 
+// ---------- new beans: asked once, of the roastery staff, until answered ----------
+// A blend with no batch size counts as 0 kg, and the sheet may still need to know if it belongs in the drip totals.
+let asked = false;
+const unsized = computed(() => (data.value && layout.value ? batchSizes(data.value, layout.value).filter((b) => b.green == null || b.roasted == null) : []));
+const dripBlend = computed(() => layout.value?.cols.find((c) => c.letter === data.value?.askDrip) ?? null);
+// Only months that were given new beans ask; older sheets have blends that never had a size.
+const pending = computed(() => !!month.value && month.value >= '2026-12' && (unsized.value.length > 0 || !!dripBlend.value));
+interface Setup { sizes: SizeForm[]; drip: '' | 'yes' | 'no' }
+const setup = ref<Setup | null>(null);
+const setupError = ref<string | null>(null);
+const setupBusy = ref(false);
+function openSetup() {
+  if (!leaveOk()) return;
+  asked = true;
+  setupError.value = null;
+  setup.value = { sizes: unsized.value.map((b) => ({ ...b, green: s(b.green), roasted: s(b.roasted) })), drip: '' };
+}
+async function saveSetup() {
+  setupBusy.value = true;
+  setupError.value = null;
+  try {
+    const f = setup.value!;
+    const d = data.value!;
+    const L = layout.value!;
+    const typed = new Map(f.sizes.map((z) => [z.letter, z]));
+    const list = batchSizes(d, L).map((b) => ({ letter: b.letter, green: Number(typed.get(b.letter)?.green ?? b.green), roasted: Number(typed.get(b.letter)?.roasted ?? b.roasted) }));
+    const changes = [...(f.sizes.length ? batchSizeChanges(d, L, list) : []), ...(f.drip === 'yes' ? dripChanges(d, L, dripBlend.value!.letter) : [])];
+    await api(`/roastery/roast-sheets/${month.value}`, { method: 'PATCH', body: { changes, cols: d.maxCol, ...(f.drip ? { drip_answered: true } : {}) } });
+    setup.value = null;
+    await loadSheet();
+  } catch (e) {
+    setupError.value = (e as Error).message;
+    if ((e as Error).message.includes('reloaded')) await loadSheet();
+  } finally {
+    setupBusy.value = false;
+  }
+}
 </script>
 
 <template>
@@ -141,9 +180,44 @@ async function saveSizes() {
   <p v-if="!data && !pageError" class="text-ink-3">Loading…</p>
   <p v-else-if="data && !layout" class="card card-pad text-ink-3">This month's sheet has no dates.</p>
   <template v-else-if="data && layout && loadedFor === month">
+    <div v-if="pending" class="notice mb-4 flex flex-wrap items-center justify-between gap-3">
+      <p>{{ unsized.length ? `New beans need a batch size. Their batches count as 0 kg until it is set: ${unsized.map((b) => b.label).join(', ')}` : `Does ${dripBlend!.label} count in the drip totals?` }}</p>
+      <button type="button" class="btn btn-quiet btn-sm" @click="openSetup">{{ unsized.length ? 'Set batch sizes' : 'Answer' }}</button>
+    </div>
     <RoastDayForm v-if="view === 'day'" ref="dayForm" v-model:date="date" :month="month!" :data="data" :layout="layout" @saved="loadSheet" />
     <RoastMonthView v-else :data="data" :layout="layout" :values="values" @open-day="openDay" />
   </template>
+
+  <Modal v-if="setup" title="New beans" wide @close="setup = null">
+    <form @submit.prevent="saveSetup">
+      <ErrorBox :error="setupError" />
+      <template v-if="setup.sizes.length">
+        <p class="mb-4 text-[13px] text-ink-2">How many kg is one batch? Enter the green coffee going in and the roasted coffee coming out. You are asked once, and can correct it later under Batch sizes.</p>
+        <div class="mb-6 overflow-x-auto">
+          <table class="table text-[13px]">
+            <thead><tr><th>Bean</th><th class="w-24 num sm:w-32">Green kg</th><th class="w-24 num sm:w-32">Roasted kg</th></tr></thead>
+            <tbody>
+              <tr v-for="z in setup.sizes" :key="z.letter">
+                <td>{{ z.label }}</td>
+                <td class="py-1.5"><input v-model="z.green" class="input h-8 text-right tabular-nums" type="number" min="0.1" step="any" inputmode="decimal" required :aria-label="`Green kg per batch of ${z.label}`" /></td>
+                <td class="py-1.5"><input v-model="z.roasted" class="input h-8 text-right tabular-nums" type="number" min="0.1" step="any" inputmode="decimal" required :aria-label="`Roasted kg per batch of ${z.label}`" /></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </template>
+      <fieldset v-if="dripBlend">
+        <legend class="mb-1 text-sm font-medium">Does {{ dripBlend.label }} count in the drip totals?</legend>
+        <p class="mb-3 text-[13px] text-ink-2">These are Total roasted drip and Total Brazil consumption in the month. The day and month totals count it either way.</p>
+        <label class="mb-2 flex items-center gap-2 text-sm"><input v-model="setup.drip" type="radio" value="yes" required class="h-4 w-4 accent-ink" />Yes, count it in both</label>
+        <label class="flex items-center gap-2 text-sm"><input v-model="setup.drip" type="radio" value="no" required class="h-4 w-4 accent-ink" />No, leave it out</label>
+      </fieldset>
+      <div class="mt-5 flex justify-end gap-2">
+        <button type="button" class="btn btn-quiet" @click="setup = null">Later</button>
+        <button class="btn" :disabled="setupBusy">{{ setupBusy ? 'Saving…' : 'Save' }}</button>
+      </div>
+    </form>
+  </Modal>
 
   <Modal v-if="sizes" :title="`Batch sizes, ${fmtMonth(month!)}`" wide @close="sizes = null">
     <form @submit.prevent="saveSizes">
